@@ -59,7 +59,9 @@ the keyboard.
 - A streamer or runtime with an **alpha channel** option, or with **colour-key passthrough**
   (e.g. Virtual Desktop).
 - Boxes, keep boxes and hands behind objects need the game to send its depth
-  (`XR_KHR_composition_layer_depth`). The guide panel shows whether it does.
+  (`XR_KHR_composition_layer_depth`). The guide panel shows whether it does. For OpenVR games run
+  through OpenComposite, use the [OpenComposite-Depth](https://github.com/GmoLargey/OpenComposite-Depth/releases)
+  build: it sends depth that standard OpenComposite doesn't (tested with Assetto Corsa).
 
 ## Getting started
 
