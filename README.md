@@ -15,31 +15,21 @@ the keyboard.
 
 ## Features
 
-- **Hand cutouts:** your tracked hands show as passthrough, tight to the hand.
-- **Windows:** place rectangles, circles or free shapes around your wheel, shifter, button box
-  or HOTAS. Move, tilt, resize and round the corners. Lock a window's angle so it can't tilt
-  while you move it, or snap it upright or level with one button. Up to 32 per game, saved
-  per game.
-- **Depth boxes:** pull a window into a box, and only the game's surfaces *inside* the box turn
-  to passthrough. Put one around your wheel to see your real wheel and hands, while the game's
-  dials behind it stay visible. Boxes can be as deep as you like.
-- **Box faces:** choose which faces of a box let passthrough in (whole box, top + far wall, far
-  wall + floor, or all but front + floor), so a box can act like a room with real walls.
-- **Keep boxes:** the opposite. The box shows your room, but whatever the game draws inside it
-  (a character, a cockpit display) stays.
-- **See-through slider:** choose how much of your room shows through each window, from 100%
-  (only the room) down to only the game, with alpha passthrough or the headset camera.
-- **Hands behind objects:** game surfaces closer than your hand cover it.
-- **Alpha, colour key or camera:** transparent cutouts on runtimes with an alpha channel, cutouts
-  painted green, blue or pink for streamers with colour-key passthrough, or the headset camera's
-  picture through SteamVR (Index, Vive Pro, G2 with Oasis...; chosen automatically). Saved per runtime.
-- **Three ways to edit:** hand gestures, controllers (with a laser for headsets without eye
-  tracking), or keyboard shortcuts. An in-headset guide panel shows the controls.
-- **Presets:** save and restore three window layouts per game.
-- **Wide game support:** Direct3D 11 and Vulkan OpenXR games, 64-bit and 32-bit. Direct3D 12 is
-  experimental (Ctrl+Alt+D).
-- **Windows and Linux:** the same layer for Linux (Vulkan games; e.g. Monado or WiVRn).
-- **Test scene included:** a spinning cube to check passthrough, depth and hands before you play.
+- **Hand cutouts:** your tracked hands show as passthrough.
+- **Windows:** rectangles, circles or free shapes around your wheel, shifter or HOTAS. Move,
+  resize, round, lock or snap them. Up to 32, saved per game.
+- **Depth boxes:** only the game *inside* the box is cut out, so you see your real wheel while
+  the dials behind stay.
+- **Box faces and keep boxes:** let passthrough in through chosen faces only, or keep what the
+  game draws inside a box.
+- **See-through slider:** how much room shows through each window.
+- **Hands behind objects:** game surfaces nearer than your hand cover it.
+- **Alpha, colour key or camera:** transparent, green / blue / pink, or the SteamVR headset
+  camera. Saved per runtime.
+- **Hands, controllers or keyboard,** with an in-headset guide panel.
+- **Presets:** three window layouts per game.
+- **Games:** Direct3D 11 and Vulkan, 64 and 32-bit; Direct3D 12 experimental. Linux too.
+- **Test scene** to check it all before you play.
 
 ## Controls
 
@@ -63,8 +53,8 @@ the keyboard.
   (e.g. Virtual Desktop).
 - Boxes, keep boxes and hands behind objects need the game to send its depth
   (`XR_KHR_composition_layer_depth`). The guide panel shows whether it does. OpenVR games through the
-  injector send their depth (Direct3D 11). If boxes cut out at the wrong distance, use **Calibrate depth** on the
-  guide panel.
+  injector send their depth (Direct3D 11). If boxes cut out at the wrong distance (mostly OpenVR games through
+  OpenComposite; OpenXR games rarely need it), use **Calibrate depth** on the guide panel.
 
 ## Getting started
 

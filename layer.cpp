@@ -221,6 +221,25 @@ static const float kRadiusHandleR = 0.012f, kRadiusHit = 0.03f;
 static const float kCenterHandleR = 0.016f, kCenterHit = 0.04f; // centre grab dot
 static const float kArcK = 1.0f - 0.70710678f; // corner-to-arc-midpoint factor
 
+// Window locks, any mix (the lock button's list). Saved as this number; an old file's 1 (angle locked) = all three angles.
+enum LockBits {
+    LOCK_TILT = 2, // top towards / away from you
+    LOCK_TURN = 4, // left / right, about the world's up
+    LOCK_ROLL = 8, // spin in its own plane
+    LOCK_POS = 16, // where it is: grabbing turns it in place (if its angles aren't locked), never moves it
+    LOCK_SIZE = 32, // corner handles
+    LOCK_DEPTH = 64, // depth handle, thumbstick and [ ] keys
+    LOCK_SHAPE = 128, // rounding, points, outline drawing, rectangle / circle / free shape buttons
+    LOCK_ANGLE = LOCK_TILT | LOCK_TURN | LOCK_ROLL,
+    LOCK_ALL = LOCK_ANGLE | LOCK_POS | LOCK_SIZE | LOCK_DEPTH | LOCK_SHAPE,
+};
+static const struct {
+    int bits;
+    const char* name;
+} kLockOpt[] = { { LOCK_ALL, "ALL" }, { LOCK_POS, "POSITION" }, { LOCK_TILT, "TILT" }, { LOCK_TURN, "TURN" }, { LOCK_ROLL, "ROLL" },
+    { LOCK_SIZE, "SIZE" }, { LOCK_DEPTH, "DEPTH" }, { LOCK_SHAPE, "SHAPE" } };
+static const int kLockOpts = (int)(sizeof kLockOpt / sizeof kLockOpt[0]);
+
 struct Window {
     XMFLOAT3 pos{ 0, -0.3f, -0.5f };
     XMFLOAT4 rot{ 0, 0, 0, 1 }; // local +Z faces the driver
@@ -236,9 +255,9 @@ struct Window {
     // Circle (1.4.0): an ellipse filling the window's width and height (a circle when square).
     // Not for free shapes. Corners, move, depth and keep all still work.
     bool ellipse = false;
-    // Lock (1.4.3): moving the window never changes its angle (no tilting while you push it about).
-    // Only the snap button turns a locked window.
-    bool lock = false;
+    // Locks (1.4.3 angle only; LOCK_* bits since 1.7.2): what grabbing and the handles may change. Angles are
+    // held each on its own (tilt, turn, roll against the world). Only the snap button turns a locked window.
+    int lock = 0;
     // Box faces (1.5.0): 0 whole box, 1 top + far wall, 2 far wall + floor, 3 all but front + floor. Modes 1-3 act as walls.
     int boxMode = 0;
     // See-through (1.5.1, as in Alpha Views VR): how much of the room shows through the window in alpha
@@ -248,6 +267,8 @@ struct Window {
     // the game's wheel. Made by the guide's Calibrate depth button and never saved.
     int calib = 0;
 };
+// Can't be moved or turned by grabbing (position and all three angles locked).
+static bool Pinned(const Window& w) { return (w.lock & LOCK_POS) && (w.lock & LOCK_ANGLE) == LOCK_ANGLE; }
 static const char* kBoxModeName[4] = { "whole box", "top and far wall", "far wall and floor", "all but front and floor" };
 static const wchar_t* kBoxModeNameW[4] = { L"whole box", L"top + far wall", L"far wall + floor", L"all but front + floor" };
 static const float kBoxModeCol[4][3] = { { 0.1f, 0.55f, 0.25f }, { 0.95f, 0.55f, 0.1f }, { 0.1f, 0.6f, 0.9f }, { 0.6f, 0.3f, 0.95f } };
@@ -701,7 +722,8 @@ enum GrabMode {
     GRAB_TRACE,
     GRAB_KEEPBTN,
     GRAB_CIRCLEBTN,
-    GRAB_LOCKBTN, // lock button above the window: angle locked while moving, on / off
+    GRAB_LOCKBTN, // lock button above the window: opens / closes its list of locks
+    GRAB_LOCKOPT, // one of that list (corner = kLockOpt index): on / off
     GRAB_SNAPBTN, // snap button above the window: stand it upright / lay it level (cycles)
     GRAB_GUIDE, // the guide panel: move it
     GRAB_ALL, // the guide's "move all windows" button: all windows move together
@@ -834,6 +856,7 @@ static double g_windowsFullUntil = 0; // tried to make one too many: say so on t
 // its file, for the log and the guide panel. Box cut-outs lag the head with it (it writes depth too late).
 static std::string g_oldOcPath;
 static int g_selected = -1; // selected window in edit mode (sticks until another is picked)
+static int g_lockMenu = -1; // window whose lock list is open (shown only while it stays selected)
 static int g_drawArmed = -1; // shape window whose draw button was tapped: the next pinch traces its outline
 static std::vector<XMFLOAT2> g_trace; // outline being traced (window local), while GRAB_TRACE
 static Window g_tracePlane; // plane the outline is traced on (pos + rot), facing you
@@ -913,7 +936,7 @@ static float g_gameNearZ = 0, g_gameFarZ = 0;
 // (depthscale_<game>.cfg). Read unscaled while calibrating.
 static float g_depthScale = 1.0f;
 static bool g_calibrating = false;
-static int g_calibStep = 0; // 1 = mark the real wheel (flat window), 2 = match the game's wheel (box)
+static int g_calibStep = 0; // 1 = mark the real wheel (flat window), 2 = find the game's wheel (box), 3 = centre the box on its rim
 static std::vector<Window> g_calibStash; // your windows, hidden while calibrating
 static XMFLOAT3 g_calibReal{}, g_calibAxisO{}; // step 1 result: the real wheel's face, and where your head was
 static double g_calibHoldStart = 0;
@@ -921,6 +944,9 @@ static bool g_calibHoldDone = false;
 static float DepthScale() { return g_calibrating ? 1.0f : g_depthScale; }
 // The Calibrate depth button only shows once the game reports its depth (or while calibrating).
 static bool CalibOffered() { return g_calibrating || g_gameDepth == 1; }
+// Step 3 only: the calibration box gets its corner handles (bigger only, from the middle) and tilts when grabbed.
+static bool CalibCorners() { return g_calibrating && g_calibStep == 3; }
+static const float kCalibBoxHW = 0.12f, kCalibBoxHH = 0.08f; // its size in steps 2 and 3 (half width, half height)
 static int g_depthRead = -1; // box shader got the game's depth: -1 not tried, 0 no, 1 yes
 // Start depth detection over (new session: games like UEVR restart their session several times).
 static void ResetDepthStatus() {
@@ -1283,7 +1309,7 @@ static bool ReadWindows(const std::string& path, bool* enabled) {
                 if (w.pts.size() < 3) w.pts.clear();
                 else UpdateShapeBounds(w);
             }
-            // Then the keep-box flag (0 / 1), then the circle flag (0 / 1), then the lock flag (0 / 1, 1.4.3).
+            // Then the keep-box flag (0 / 1), then the circle flag (0 / 1), then the locks (0 / 1 angle, 1.4.3; LOCK_* bits, 1.7.2).
             int ell = 0, lock = 0;
             if (ok && sscanf(c, "%d%n", &keep, &adv) == 1) {
                 w.keep = keep != 0;
@@ -1292,7 +1318,7 @@ static bool ReadWindows(const std::string& path, bool* enabled) {
                     w.ellipse = ell != 0 && !IsShape(w);
                     c += adv;
                     if (sscanf(c, "%d%n", &lock, &adv) == 1) {
-                        w.lock = lock != 0;
+                        w.lock = lock == 1 ? LOCK_ANGLE : (lock & LOCK_ALL); // 1: angle lock (before 1.7.2)
                         c += adv;
                         int bm = 0; // then the box face mode (1.5.0)
                         if (sscanf(c, "%d%n", &bm, &adv) == 1) {
@@ -1343,7 +1369,7 @@ static bool WriteWindows(const std::string& path) {
             w.rot.w, w.hw, w.hh, w.radius[0], w.radius[1], w.radius[2], w.radius[3], 0, 0, 0, 0, w.hd, IsShape(w) ? (int)w.pts.size() : 0);
         if (IsShape(w))
             for (auto& p : w.pts) fprintf(f, " %f %f", p.x, p.y);
-        fprintf(f, " %d %d %d %d %.2f\n", w.keep ? 1 : 0, w.ellipse ? 1 : 0, w.lock ? 1 : 0, w.boxMode, w.see);
+        fprintf(f, " %d %d %d %d %.2f\n", w.keep ? 1 : 0, w.ellipse ? 1 : 0, w.lock, w.boxMode, w.see);
     }
     fclose(f);
     return true;
@@ -1715,6 +1741,7 @@ static void StopHotkeys() {}
 static bool Pressed(HotkeyId k) { return (g_hotkeyHits.fetch_and(~(1u << k)) & (1u << k)) != 0; }
 static void SetHideGameInput(bool on); // with the input hooks
 static void SetEdit(bool on, const char* why) {
+    if (!on) g_lockMenu = -1;
     if (g_edit == on) return;
     g_edit = on;
     Log("Edit mode %s (%s)\n", on ? "ON" : "OFF", why);
@@ -1751,7 +1778,7 @@ static void HandleKeys() {
     bool kC = Pressed(HK_C), kO = Pressed(HK_O);
     bool kMinus = Pressed(HK_MINUS), kPlus = Pressed(HK_PLUS);
     bool kShallow = Pressed(HK_SHALLOW), kDeep = Pressed(HK_DEEP); // [ and ]
-    if ((kShallow || kDeep) && g_selected >= 0 && g_selected < (int)g_windows.size()) {
+    if ((kShallow || kDeep) && g_selected >= 0 && g_selected < (int)g_windows.size() && !(g_windows[g_selected].lock & LOCK_DEPTH)) {
         Window& w = g_windows[g_selected];
         w.hd = std::clamp(w.hd + (kDeep ? 0.005f : -0.005f), 0.0f, kMaxHalfDepth);
         if (w.hd < 0.004f) w.hd = 0;
@@ -1960,6 +1987,12 @@ static XMFLOAT2 TopButton(const Window& w, float x) {
     return { x * s, w.hh + 0.045f * s };
 }
 static XMFLOAT2 LockButtonLocal(const Window& w) { return TopButton(w, -0.09f); }
+// The lock button's list (1.7.2): a column of toggles above it, open while the window stays selected.
+static bool LockMenuOpen(int wi) { return wi >= 0 && g_lockMenu == wi && g_selected == wi; }
+static XMFLOAT2 LockOptLocal(const Window& w, int k) {
+    XMFLOAT2 b = LockButtonLocal(w);
+    return { b.x, b.y + 0.034f * SpreadTop(w) * (k + 1) };
+}
 static XMFLOAT2 TypeButtonLocal(const Window& w) { return TopButton(w, -0.03f); }
 static XMFLOAT2 DrawButtonLocal(const Window& w) { return TopButton(w, 0.03f); }
 static XMFLOAT2 CircleButtonLocal(const Window& w) { return TopButton(w, 0.03f); }
@@ -2005,6 +2038,10 @@ static XMVECTOR TargetPoint(const Window& w, GrabMode mode, int corner) {
     }
     if (mode == GRAB_LOCKBTN) {
         XMFLOAT2 b = LockButtonLocal(w);
+        return WinToWorld(w, b.x, b.y);
+    }
+    if (mode == GRAB_LOCKOPT) {
+        XMFLOAT2 b = LockOptLocal(w, std::clamp(corner, 0, kLockOpts - 1));
         return WinToWorld(w, b.x, b.y);
     }
     if (mode == GRAB_SNAPBTN) {
@@ -2072,7 +2109,8 @@ static GazeTarget RayTarget(XMVECTOR o, XMVECTOR d, float maxDeg, float* len) {
     float best = XMConvertToRadians(maxDeg);
     bool onHandle = false; // a handle of the selected window: drawn over the guide panel, so it wins over it
     XMVECTOR hp = XMVectorZero();
-    if (g_selected >= 0 && g_selected < (int)g_windows.size() && !g_windows[g_selected].calib) { // calibration window: no handles
+    // Calibration window: no handles, except its corners in step 3.
+    if (g_selected >= 0 && g_selected < (int)g_windows.size() && (!g_windows[g_selected].calib || CalibCorners())) {
         const Window& w = g_windows[g_selected];
         auto consider = [&](GrabMode m, int k) {
             XMVECTOR p = TargetPoint(w, m, k);
@@ -2085,32 +2123,42 @@ static GazeTarget RayTarget(XMVECTOR o, XMVECTOR d, float maxDeg, float* len) {
                 hp = p;
             }
         };
-        if (IsShape(w)) {
-            for (int k = 0; k < (int)w.pts.size(); ++k) {
-                consider(GRAB_POINT, k);
-                consider(GRAB_ADDPT, k);
+        if (w.calib) {
+            for (int k = 0; k < 4; ++k) consider(GRAB_CORNER, k);
+        } else if (IsShape(w)) {
+            if (!(w.lock & LOCK_SHAPE)) {
+                for (int k = 0; k < (int)w.pts.size(); ++k) {
+                    consider(GRAB_POINT, k);
+                    consider(GRAB_ADDPT, k);
+                }
+                consider(GRAB_DRAWBTN, -1);
             }
-            consider(GRAB_DRAWBTN, -1);
         } else {
             for (int k = 0; k < 4; ++k) {
-                consider(GRAB_CORNER, k);
-                if (!w.ellipse) consider(GRAB_RADIUS, k);
+                if (!(w.lock & LOCK_SIZE)) consider(GRAB_CORNER, k);
+                if (!w.ellipse && !(w.lock & LOCK_SHAPE)) consider(GRAB_RADIUS, k);
             }
         }
-        consider(GRAB_TYPE, -1);
-        consider(GRAB_DEPTH, -1);
-        consider(GRAB_KEEPBTN, -1);
-        if (w.hd > 0) consider(GRAB_FACESBTN, -1);
-        if (SeeWorks()) consider(GRAB_SEE, -1);
-        if (!IsShape(w)) consider(GRAB_CIRCLEBTN, -1);
-        consider(GRAB_LOCKBTN, -1);
-        consider(GRAB_SNAPBTN, -1);
-        consider(GRAB_MOVE, -1); // centre dot
+        if (!w.calib) { // locked handles are hidden, so they can't be grabbed
+            if (!(w.lock & LOCK_SHAPE)) consider(GRAB_TYPE, -1);
+            if (!(w.lock & LOCK_DEPTH)) consider(GRAB_DEPTH, -1);
+            consider(GRAB_KEEPBTN, -1);
+            if (w.hd > 0) consider(GRAB_FACESBTN, -1);
+            if (SeeWorks()) consider(GRAB_SEE, -1);
+            if (!IsShape(w) && !(w.lock & LOCK_SHAPE)) consider(GRAB_CIRCLEBTN, -1);
+            consider(GRAB_LOCKBTN, -1);
+            if (LockMenuOpen(g_selected))
+                for (int k = 0; k < kLockOpts; ++k) consider(GRAB_LOCKOPT, k);
+            consider(GRAB_SNAPBTN, -1);
+            if (!Pinned(w)) consider(GRAB_MOVE, -1); // centre dot
+        }
     }
-    if (g.mode == GRAB_NONE) {
+    // A window that can move wins over a pinned one (all locked) it overlaps: the pinned one is picked only alone.
+    for (int pass = 0; pass < 2 && g.mode == GRAB_NONE; ++pass) {
         float bestT = 1e9f;
         for (int wi = 0; wi < (int)g_windows.size(); ++wi) {
             const Window& w = g_windows[wi];
+            if (Pinned(w) != (pass == 1)) continue;
             XMVECTOR n = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&w.rot));
             float den = XMVectorGetX(XMVector3Dot(d, n));
             if (fabsf(den) < 1e-4f) continue;
@@ -2201,6 +2249,7 @@ static const char* GrabName(GrabMode m) {
     case GRAB_KEEPBTN: return "keep-box button";
     case GRAB_CIRCLEBTN: return "circle button";
     case GRAB_LOCKBTN: return "lock button";
+    case GRAB_LOCKOPT: return "lock option";
     case GRAB_SNAPBTN: return "snap button";
     case GRAB_FACESBTN: return "box faces button";
     case GRAB_SEE: return "see-through slider";
@@ -2329,12 +2378,56 @@ static void CycleBoxMode(int wi) {
     SaveWindows();
 }
 
-// Lock button: while locked, moving the window keeps its angle (it can't be tilted by accident).
-static void ToggleLock(int wi) {
+// Lock button: opens / closes the window's list of locks.
+static void ToggleLockMenu(int wi) {
+    g_lockMenu = LockMenuOpen(wi) ? -1 : wi;
+    Log("Window %d locks list %s\n", wi, g_lockMenu == wi ? "open" : "closed");
+}
+static std::string LockNames(int bits) {
+    if ((bits & LOCK_ALL) == LOCK_ALL) return "all";
+    std::string s;
+    for (int k = 1; k < kLockOpts; ++k)
+        if (bits & kLockOpt[k].bits) s += (s.empty() ? "" : ", ") + std::string(kLockOpt[k].name);
+    for (auto& c : s) c = (char)tolower((unsigned char)c);
+    return s.empty() ? "none" : s;
+}
+// One of the list: on / off. "All" sets them all, or clears them all when they're all on.
+static void ToggleLockOpt(int wi, int k) {
+    if (wi < 0 || wi >= (int)g_windows.size() || k < 0 || k >= kLockOpts) return;
     Window& w = g_windows[wi];
-    w.lock = !w.lock;
-    Log("Window %d angle %s\n", wi, w.lock ? "locked: moving it keeps its angle (the snap button still turns it)" : "unlocked");
+    const int b = kLockOpt[k].bits;
+    if (b == LOCK_ALL) w.lock = (w.lock & LOCK_ALL) == LOCK_ALL ? 0 : LOCK_ALL;
+    else w.lock ^= b;
+    if ((w.lock & LOCK_SHAPE) && g_drawArmed == wi) g_drawArmed = -1;
+    Log("Window %d locks: %s\n", wi, LockNames(w.lock).c_str());
     SaveWindows();
+}
+// Tilt (about its own horizontal), turn (about the world's up) and roll (in its own plane) of a rotation.
+static void LockAngles(FXMVECTOR q, float& tilt, float& turn, float& roll) {
+    XMFLOAT3 x, u, z;
+    XMStoreFloat3(&x, XMVector3Rotate(XMVectorSet(1, 0, 0, 0), q));
+    XMStoreFloat3(&u, XMVector3Rotate(XMVectorSet(0, 1, 0, 0), q));
+    XMStoreFloat3(&z, XMVector3Rotate(XMVectorSet(0, 0, 1, 0), q));
+    tilt = asinf(std::clamp(-z.y, -1.0f, 1.0f));
+    if (sqrtf(z.x * z.x + z.z * z.z) > 1e-3f) {
+        turn = atan2f(z.x, z.z);
+        roll = atan2f(x.y, u.y);
+    } else { // lying flat: turn and roll are the same thing, all of it is turn
+        roll = 0;
+        turn = atan2f(-x.z, x.x);
+    }
+}
+// The rotation a grab asks for, with the window's locked angles kept as they were when the grab started.
+static XMVECTOR LockedRot(int lock, FXMVECTOR want, FXMVECTOR start) {
+    if (!(lock & LOCK_ANGLE)) return XMQuaternionNormalize(want);
+    if ((lock & LOCK_ANGLE) == LOCK_ANGLE) return start;
+    float t0, y0, r0, t1, y1, r1;
+    LockAngles(start, t0, y0, r0);
+    LockAngles(want, t1, y1, r1);
+    if (lock & LOCK_TILT) t1 = t0;
+    if (lock & LOCK_TURN) y1 = y0;
+    if (lock & LOCK_ROLL) r1 = r0;
+    return XMQuaternionNormalize(XMQuaternionRotationRollPitchYaw(t1, y1, r1));
 }
 // Snap: each press steps upright Z, upright X, level Y; the first press picks the nearest.
 static XMVECTOR SnapRot(const Window& w, int k) {
@@ -2412,9 +2505,10 @@ static float HandSeePointX(const HandState& h) {
 }
 
 // ---------------------------------------------------------------- depth calibration (1.7.0)
-// Own windows hidden (g_calibStash). Step 1: flat window on the real wheel's face. Step 2: 7 cm box slid until
-// the game's wheel cuts out; real / box distance = scale. EnforceCalib allows moving only.
-static const float kCalibBoxHalfDepth = 0.035f; // 7 cm deep
+// Own windows hidden (g_calibStash). Step 1: flat window on the real wheel's face. Step 2: box slid along your line of
+// sight until it reaches the game's wheel. Step 3: the box's middle centred on the rim; real / box distance = scale.
+// EnforceCalib allows moving only.
+static const float kCalibBoxHalfDepth = 0.035f;
 // The calibration window (-1 when missing).
 static int CalibWin() {
     for (int i = 0; i < (int)g_windows.size(); ++i)
@@ -2424,7 +2518,7 @@ static int CalibWin() {
 // The scale step 2 gives now: real wheel distance / box distance (0 if it can't be worked out).
 static float CalibFactor(float* dReal = nullptr, float* dBox = nullptr) {
     int b = CalibWin();
-    if (g_calibStep != 2 || b < 0) return 0;
+    if (g_calibStep < 2 || b < 0) return 0;
     float r = Dist(g_head, V(g_calibReal)), x = Dist(g_head, V(g_windows[b].pos));
     if (dReal) *dReal = r;
     if (dBox) *dBox = x;
@@ -2441,7 +2535,12 @@ static XMFLOAT4 FacingRot(XMVECTOR n) {
     XMStoreFloat4(&q, XMQuaternionNormalize(XMQuaternionRotationMatrix(basis)));
     return q;
 }
-// Keeps the calibration window as made: fixed size, flat (step 1) or a 7 cm plain box (step 2), facing you.
+// Step 1's window faces you once, when it's put out; after that it moves and turns like any window (by your
+// grab), never with your head: you can lean in, and lay it flat on the wheel's face. Only its position is measured.
+static bool g_calibFaced = false;
+// Step 3: the box's distance along its line. Only the thumbstick changes it, so grabbing to tilt never moves it.
+static float g_calibT = 0.5f;
+// Keeps the calibration window as made: fixed size, flat (step 1) or a plain box (steps 2 and 3), facing you.
 // The box stays on the line from your head (as it was at step 1) through the real wheel.
 static void EnforceCalib() {
     int wi = CalibWin();
@@ -2452,22 +2551,42 @@ static void EnforceCalib() {
     w.pts.clear();
     w.keep = false;
     w.ellipse = false;
-    w.lock = false;
+    w.lock = 0;
     w.boxMode = 0;
     w.see = 1;
     if (w.calib == 1) {
         w.hw = 0.08f;
         w.hh = 0.05f;
         w.hd = 0;
-        w.rot = FacingRot(g_head - V(w.pos));
+        if (!g_calibFaced) {
+            w.rot = FacingRot(g_head - V(w.pos));
+            g_calibFaced = true;
+        }
     } else {
-        w.hw = 0.12f;
-        w.hh = 0.08f;
+        // Step 3: only bigger (its corner handles), never smaller or another shape. Step 2: the fixed size.
+        w.hw = CalibCorners() ? std::clamp(w.hw, kCalibBoxHW, 0.6f) : kCalibBoxHW;
+        w.hh = CalibCorners() ? std::clamp(w.hh, kCalibBoxHH, 0.4f) : kCalibBoxHH;
         w.hd = kCalibBoxHalfDepth;
         XMVECTOR o = V(g_calibAxisO), dir = XMVector3Normalize(V(g_calibReal) - o);
-        float t = std::clamp(XMVectorGetX(XMVector3Dot(V(w.pos) - o, dir)), 0.1f, 3.0f);
+        float t = std::clamp(CalibCorners() ? g_calibT : XMVectorGetX(XMVector3Dot(V(w.pos) - o, dir)), 0.1f, 3.0f);
         XMStoreFloat3(&w.pos, o + dir * t);
-        w.rot = FacingRot(-dir);
+        const XMFLOAT4 facing = FacingRot(-dir);
+        XMVECTOR base = XMLoadFloat4(&facing), q = base;
+        if (CalibCorners()) {
+            // Keep only the tilt a grab gave it: about the box's own horizontal axis (top towards / away from you),
+            // up to 60 degrees. Turning it sideways or spinning it is undone.
+            XMVECTOR n = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&w.rot));
+            n = XMVector3Rotate(n, XMQuaternionInverse(base)); // in the untilted box's frame
+            XMVECTOR m = XMVectorSet(0, XMVectorGetY(n), XMVectorGetZ(n), 0);
+            if (XMVectorGetX(XMVector3Length(m)) > 0.01f && XMVectorGetZ(n) > 0) {
+                m = XMVector3Normalize(m);
+                XMVECTOR axis = XMVector3Cross(XMVectorSet(0, 0, 1, 0), m);
+                float len = XMVectorGetX(XMVector3Length(axis));
+                float ang = std::min(atan2f(len, XMVectorGetZ(m)), XMConvertToRadians(60));
+                if (len > 1e-5f) q = XMQuaternionMultiply(XMQuaternionRotationAxis(axis / len, ang), base);
+            }
+        }
+        XMStoreFloat4(&w.rot, XMQuaternionNormalize(q));
     }
 }
 static void SelectCalib() {
@@ -2509,12 +2628,13 @@ static void StartCalibration() {
     g_windows.push_back(w);
     g_calibrating = true;
     g_calibStep = 1;
+    g_calibFaced = false;
     EnforceCalib();
     SelectCalib();
     Log("Depth calibration step 1: put the flat window on the face of your real wheel, then tap the button.\n");
     SetEdit(true, "depth calibration");
 }
-// Step 2: remembers the real wheel and swaps the flat window for a 7 cm box on the same line of sight.
+// Step 2: remembers the real wheel and swaps the flat window for a box on the same line of sight.
 static void CalibrationStep2() {
     int wi = CalibWin();
     if (wi < 0) {
@@ -2523,13 +2643,27 @@ static void CalibrationStep2() {
     }
     g_calibReal = g_windows[wi].pos;
     XMStoreFloat3(&g_calibAxisO, g_head);
-    Log("Depth calibration step 2: real wheel at %.0f cm. Slide the box until the game's wheel in it turns to passthrough, then tap the "
-        "button.\n",
+    Log("Depth calibration step 2: real wheel at %.0f cm. Slide the box until it reaches the game's wheel, then tap the button.\n",
         Dist(g_head, V(g_calibReal)) * 100);
     g_windows[wi].calib = 2;
     g_calibStep = 2;
     EnforceCalib();
     SelectCalib();
+}
+// Step 3: the same box on the same line, its middle marked: centre it on the game's rim.
+static void CalibrationStep3() {
+    if (CalibWin() < 0) {
+        EndCalibration();
+        return;
+    }
+    {
+        const Window& w = g_windows[CalibWin()];
+        XMVECTOR o = V(g_calibAxisO), dir = XMVector3Normalize(V(g_calibReal) - o);
+        g_calibT = std::clamp(XMVectorGetX(XMVector3Dot(V(w.pos) - o, dir)), 0.1f, 3.0f); // where step 2 left it
+    }
+    g_calibStep = 3;
+    SelectCalib();
+    Log("Depth calibration step 3: centre the box's middle line on the game's rim, then tap the button.\n");
 }
 static void ApplyCalibration() {
     float r = 0, x = 0, k = CalibFactor(&r, &x);
@@ -2701,7 +2835,8 @@ static void EndGuideGrab(HandState& h) {
     }
     if (h.mode == GRAB_CALIB && !g_calibHoldDone) {
         if (g_calibStep == 1) CalibrationStep2();
-        else if (g_calibStep == 2) ApplyCalibration();
+        else if (g_calibStep == 2) CalibrationStep3();
+        else if (g_calibStep == 3) ApplyCalibration();
         else StartCalibration();
     }
     h.mode = GRAB_NONE;
@@ -2759,6 +2894,19 @@ static void BeginGrab(HandState& h) {
     }
     // 1. Direct touch: hand at a dot. Dots exist only on the selected window. Checked before the guide
     // panel: the dots are drawn on top of it, so touching one gets the dot, not the panel behind it.
+    if (g_selected >= 0 && g_selected < (int)g_windows.size() && g_windows[g_selected].calib && CalibCorners()) {
+        // Calibration box, step 3: its corner handles only
+        int wi = g_selected;
+        for (int k = 0; k < 4; ++k) {
+            float d = Dist(p, TargetPoint(g_windows[wi], GRAB_CORNER, k));
+            if (d < kCornerHit && d < best) {
+                best = d;
+                h.mode = GRAB_CORNER;
+                h.win = wi;
+                h.corner = k;
+            }
+        }
+    }
     if (g_selected >= 0 && g_selected < (int)g_windows.size() && !g_windows[g_selected].calib) {
         int wi = g_selected;
         Window& w = g_windows[wi];
@@ -2772,22 +2920,27 @@ static void BeginGrab(HandState& h) {
             }
         };
         if (IsShape(w)) {
-            for (int k = 0; k < (int)w.pts.size(); ++k) at(GRAB_ADDPT, k, kMidHit);
-            for (int k = 0; k < (int)w.pts.size(); ++k) at(GRAB_POINT, k, kPointHit);
-            at(GRAB_DRAWBTN, -1, kButtonHit);
+            if (!(w.lock & LOCK_SHAPE)) {
+                for (int k = 0; k < (int)w.pts.size(); ++k) at(GRAB_ADDPT, k, kMidHit);
+                for (int k = 0; k < (int)w.pts.size(); ++k) at(GRAB_POINT, k, kPointHit);
+                at(GRAB_DRAWBTN, -1, kButtonHit);
+            }
         } else {
-            if (!w.ellipse)
+            if (!w.ellipse && !(w.lock & LOCK_SHAPE))
                 for (int k = 0; k < 4; ++k) at(GRAB_RADIUS, k, kRadiusHit);
-            for (int k = 0; k < 4; ++k) at(GRAB_CORNER, k, kCornerHit);
+            if (!(w.lock & LOCK_SIZE))
+                for (int k = 0; k < 4; ++k) at(GRAB_CORNER, k, kCornerHit);
         }
-        at(GRAB_TYPE, -1, kButtonHit);
+        if (!(w.lock & LOCK_SHAPE)) at(GRAB_TYPE, -1, kButtonHit);
         at(GRAB_KEEPBTN, -1, kButtonHit);
         if (w.hd > 0) at(GRAB_FACESBTN, -1, kButtonHit);
         if (SeeWorks()) at(GRAB_SEE, -1, kSeeHit);
-        if (!IsShape(w)) at(GRAB_CIRCLEBTN, -1, kButtonHit);
+        if (!IsShape(w) && !(w.lock & LOCK_SHAPE)) at(GRAB_CIRCLEBTN, -1, kButtonHit);
         at(GRAB_LOCKBTN, -1, kButtonHit);
+        if (LockMenuOpen(wi))
+            for (int k = 0; k < kLockOpts; ++k) at(GRAB_LOCKOPT, k, kButtonHit);
         at(GRAB_SNAPBTN, -1, kButtonHit);
-        float dd = Dist(p, DepthHandle(w));
+        float dd = (w.lock & LOCK_DEPTH) ? 1e9f : Dist(p, DepthHandle(w));
         if (dd < kDepthHit && dd < best) {
             best = dd;
             h.mode = GRAB_DEPTH;
@@ -2848,7 +3001,8 @@ static void BeginGrab(HandState& h) {
     if (h.mode == GRAB_KEEPBTN && h.win >= 0) ToggleKeep(h.win);
     if (h.mode == GRAB_FACESBTN && h.win >= 0) CycleBoxMode(h.win);
     if (h.mode == GRAB_CIRCLEBTN && h.win >= 0) ToggleCircle(h.win);
-    if (h.mode == GRAB_LOCKBTN && h.win >= 0) ToggleLock(h.win);
+    if (h.mode == GRAB_LOCKBTN && h.win >= 0) ToggleLockMenu(h.win);
+    if (h.mode == GRAB_LOCKOPT && h.win >= 0) ToggleLockOpt(h.win, h.corner);
     if (h.mode == GRAB_SNAPBTN && h.win >= 0) SnapWindow(h.win);
     if (h.mode == GRAB_DRAWBTN && h.win >= 0) {
         g_drawArmed = h.win;
@@ -2874,6 +3028,7 @@ static void BeginGrab(HandState& h) {
             XMFLOAT3 l = WorldToWin(w, p);
             if (fabsf(l.x) < w.hw + 0.03f && fabsf(l.y) < w.hh + 0.03f && fabsf(l.z) < w.hd + 0.06f) {
                 float d = std::max(0.0f, fabsf(l.z) - w.hd);
+                if (Pinned(w)) d += 1; // a window that can move wins over a pinned one it overlaps
                 if (d < best) {
                     best = d;
                     h.mode = GRAB_MOVE;
@@ -2893,6 +3048,7 @@ static void BeginGrab(HandState& h) {
 }
 
 static void DeleteWindow(int wi) {
+    g_lockMenu = -1;
     if (wi < 0 || wi >= (int)g_windows.size()) return;
     g_windows.erase(g_windows.begin() + wi);
     for (auto& o : g_hand) {
@@ -2980,21 +3136,24 @@ static void UpdateGrab(HandState& h) {
         else if (onPlane) p = LaserPlanePoint(h, w) + (h.mode == GRAB_TRACE ? XMVectorZero() : V(h.dragOffset));
         else p = rayPt;
     }
-    // Held rigidly: follows the hand. Locked windows keep their angle and only follow the grabbed point.
+    // Held rigidly: follows the hand, as far as its locks allow. Locked angles stay as they were; then the
+    // grabbed point still follows the hand. A locked position stays put (the window can only turn in place).
     auto placeRigid = [&](FXMMATRIX m, XMVECTOR grabStart) {
         XMVECTOR s, r, t;
         if (!XMMatrixDecompose(&s, &r, &t, m)) return;
-        if (!w.lock) {
-            XMStoreFloat3(&w.pos, t);
-            XMStoreFloat4(&w.rot, XMQuaternionNormalize(r));
+        const XMVECTOR q0 = XMLoadFloat4(&h.winStartRot), q = LockedRot(w.lock, r, q0);
+        XMStoreFloat4(&w.rot, q);
+        if (w.lock & LOCK_POS) {
+            w.pos = h.winStartPos;
             return;
         }
-        XMMATRIX start = XMMatrixRotationQuaternion(XMLoadFloat4(&h.winStartRot)) *
-            XMMatrixTranslation(h.winStartPos.x, h.winStartPos.y, h.winStartPos.z);
-        XMVECTOR local = XMVector3TransformCoord(grabStart, XMMatrixInverse(nullptr, start));
+        if (!(w.lock & LOCK_ANGLE)) {
+            XMStoreFloat3(&w.pos, t);
+            return;
+        }
+        XMVECTOR local = XMVector3Rotate(grabStart - V(h.winStartPos), XMQuaternionInverse(q0)); // grabbed point, window space
         XMVECTOR now = XMVector3TransformCoord(local, m);
-        XMStoreFloat3(&w.pos, V(h.winStartPos) + (now - grabStart));
-        w.rot = h.winStartRot;
+        XMStoreFloat3(&w.pos, now - XMVector3Rotate(local, q));
     };
     if (h.mode == GRAB_MOVE && h.laser) {
         // Held rigidly at a distance (like a direct grab on a long stick), plus the thumbstick's
@@ -3002,15 +3161,19 @@ static void UpdateGrab(HandState& h) {
         XMMATRIX m = XMMatrixRotationY(h.turn) * XMLoadFloat4x4(&h.rel) * XMMatrixTranslation(0, 0, -h.push) * HandGrabMatrix(h);
         placeRigid(m, V(h.laserStart));
     } else if (h.mode == GRAB_MOVE && h.indirect) {
-        // Move by scaled hand motion; tilt/rotate by the hand's rotation since the pinch (not when locked).
-        if (!w.lock) {
-            XMVECTOR q0 = XMLoadFloat4(&h.handStartRot), q1 = XMLoadFloat4(&h.grabRot);
-            XMVECTOR delta = XMQuaternionMultiply(XMQuaternionInverse(q0), q1);
-            XMStoreFloat4(&w.rot, XMQuaternionNormalize(XMQuaternionMultiply(XMLoadFloat4(&h.winStartRot), delta)));
-        }
-        XMStoreFloat3(&w.pos, V(h.winStartPos) + handDelta * h.gain);
+        // Move by scaled hand motion; tilt/rotate by the hand's rotation since the pinch (as its locks allow).
+        XMVECTOR q0 = XMLoadFloat4(&h.handStartRot), q1 = XMLoadFloat4(&h.grabRot);
+        XMVECTOR delta = XMQuaternionMultiply(XMQuaternionInverse(q0), q1);
+        XMVECTOR start = XMLoadFloat4(&h.winStartRot);
+        XMStoreFloat4(&w.rot, LockedRot(w.lock, XMQuaternionMultiply(start, delta), start));
+        if (!(w.lock & LOCK_POS)) XMStoreFloat3(&w.pos, V(h.winStartPos) + handDelta * h.gain);
     } else if (h.mode == GRAB_MOVE) {
         placeRigid(XMLoadFloat4x4(&h.rel) * HandGrabMatrix(h), V(h.pinchStartPt));
+    } else if (h.mode == GRAB_CORNER && w.calib) {
+        // Calibration box (step 3): grows evenly from its middle, so it stays on its line (EnforceCalib: bigger only)
+        XMFLOAT3 l = WorldToWin(w, p);
+        w.hw = fabsf(l.x);
+        w.hh = fabsf(l.y);
     } else if (h.mode == GRAB_CORNER) {
         int k = h.corner;
         XMFLOAT3 l = WorldToWin(w, p);
@@ -3193,7 +3356,8 @@ static void GuideContent(GuideData& g) {
     // controllers: box depth, which have no counterpart).
     g.hands = {
         { L"FRAME", L"New window", L"Picture frame with both hands" },
-        { gaze ? L"GAZE" : L"DOTS", L"Grab a handle or window", gaze ? L"Look at it, then pinch" : L"Pinch it" },
+        { gaze ? L"GAZE" : L"DOTS", L"Grab a handle or window",
+            gaze ? L"Look at it, then pinch. Box: pull the green handle" : L"Pinch it. Box: pull the green handle" },
         { L"THUMBSUP", L"Save and finish", L"Thumbs up, hold" },
         { L"THUMBSDOWN", L"Delete window", L"Thumbs down, hold" },
         { L"VSIGN", L"Change cutout colour", L"V sign, hold" },
@@ -3207,7 +3371,7 @@ static void GuideContent(GuideData& g) {
         { L"CTL_EDIT", L"Save and finish", L"Grips + triggers, hold" },
         { L"CTL_DELETE", L"Delete window", L"Hold B or Y" },
         { L"CTL_COLOUR", L"Change cutout colour", L"Press the stick" },
-        { L"CTL_DEPTH", L"Make it a box", laser ? L"Stick up / down, or grab the green box handle and use the stick" : L"Stick up / down" },
+        { L"CTL_DEPTH", L"Make it a box", L"Stick up / down" },
     };
 
     // Selected window.
@@ -3250,6 +3414,12 @@ static void GuideContent(GuideData& g) {
     else g.depth.push_back({ 1, L"Box windows: solid blocks (no depth)" });
     if (g_depthScale != 1.0f && CalibOffered()) {
         g.depth.push_back({ 0, Fmt(L"Depth scale: x%.2f (calibrated, hold the button to reset)", g_depthScale) });
+    } else if (CalibOffered() && !g_calibrating) {
+        // OpenXR games send depth that matches the real world; OpenVR games through OpenComposite may not
+        bool viaOc = g_appName.rfind("OpenComposite", 0) == 0;
+        g.depth.push_back({ 2,
+            viaOc ? L"Calibrate only if boxes cut the game's wheel at the wrong depth"
+                  : L"OpenXR game: calibrating is rarely needed. Skip it if boxes look right" });
     }
 
     // Status.
@@ -3575,7 +3745,7 @@ static void RenderGuide() {
         { ICON_TO_CIRCLE, { 0.05f, 0.62f, 0.7f }, {}, false, 0, L"circle" },
         { ICON_DRAW, { 0.92f, 0.92f, 0.92f }, {}, false, 0, L"draw" },
         { ICON_ADD, { 1, 0.78f, 0.55f }, {}, false, 0, L"add point" },
-        { ICON_LOCK, { 0.98f, 0.76f, 0.12f }, {}, false, 0, L"lock angle" },
+        { ICON_LOCK, { 0.98f, 0.76f, 0.12f }, {}, false, 0, L"locks" },
         { ICON_SNAP, { 0.55f, 0.8f, 1 }, { 0.08f, 0.09f, 0.11f }, true, 0, L"snap upright / level" },
         { ICON_SEE, { 0.8f, 0.8f, 0.8f }, {}, false, 0, L"see-through" },
     };
@@ -3622,23 +3792,28 @@ static void RenderGuide() {
         fill({ 0, 0, kGuideW, kGuideH }, RGB(22, 25, 31));
         fill({ 0, 0, kGuideW, kGuideHeader }, RGB(110, 72, 20));
         text(L"DEPTH CALIBRATION", fTitle, RGB(255, 245, 225), { 40, 0, kGuideW - 40, kGuideHeader }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        text(Fmt(L"Step %d of 2", g_calibStep), fHead, RGB(255, 225, 170), { 1400, 0, kGuideW - 40, kGuideHeader },
+        text(Fmt(L"Step %d of 3", g_calibStep), fHead, RGB(255, 225, 170), { 1400, 0, kGuideW - 40, kGuideHeader },
             DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        const bool s1 = g_calibStep == 1;
-        const wchar_t* title = s1 ? L"1.  Mark your real wheel" : L"2.  Match the game's wheel";
-        static const wchar_t* const kStep1[] = {
-            L"Your windows are hidden until you finish. Only this one is out.",
-            L"Through the flat window you see your real wheel or flight yoke.",
-            L"Put the window flat against the FACE of the wheel: the rim, on the side nearest you.",
-            L"Grab it to move it. Thumbstick up / down pushes it away / pulls it closer.",
-            L"Its size and shape are fixed. When it sits on the wheel, tap the button below.",
+        const bool s1 = g_calibStep == 1, s3 = g_calibStep == 3;
+        const wchar_t* title = s1 ? L"1.  Mark your real wheel" : s3 ? L"3.  Centre the box on the rim" : L"2.  Find the game's wheel";
+        // Numbered as they're drawn, so they're followed in order.
+        static const std::vector<const wchar_t*> kStep1 = {
+            L"Your windows are hidden until you finish.",
+            L"Put the window flat against the FACE of the wheel.",
+            L"Grab it to move and turn it.",
+            L"Lean in to check it, then sit back as you drive and tap the button below.",
         };
-        static const wchar_t* const kStep2[] = {
-            L"The game's wheel shows again. A 7 cm deep box sits on the same line of sight.",
-            L"Look through the box. Thumbstick up / down (or grab) slides it away / closer, along that line only.",
-            L"Too near or too far and the game's wheel stays. Only at the game's wheel depth does the box cut it out.",
-            L"Stop where the game's wheel inside the box turns to passthrough, then tap the button below.",
-            L"Sit as you did in step 1: your head is the measuring point.",
+        static const std::vector<const wchar_t*> kStep2 = {
+            L"The game's wheel shows again.",
+            L"Thumbstick up / down (or grab) slides the box along your line of sight.",
+            L"Slide it until the game's wheel inside the box turns to passthrough.",
+            L"Sit as in step 1. When done, tap the button below.",
+        };
+        static const std::vector<const wchar_t*> kStep3 = {
+            L"The orange line marks the box's middle.",
+            L"Slide the box until that line runs through the centre of the steering wheel rim.",
+            L"Adjust size and angle if required: drag a corner, or grab to tilt. Use the thumbstick to change distance.",
+            L"Sit as in step 1. When done, tap the button below.",
         };
         int y = kGuideHeader + 40;
         text(title, fTitle, cHead, { 60, y, kGuideW - 60, y + 70 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -3649,10 +3824,9 @@ static void RenderGuide() {
                 : g_keyMode == 0           ? std::wstring(alphaOk ? L"Cutouts now: alpha (your runtime's own passthrough)."
                                                                   : L"Cutouts now: alpha, but this runtime doesn't expose it.")
                                            : L"Cutouts now: " + std::wstring(kKeyName[g_keyMode]) + L" key colour.";
-            std::wstring how = alphaOk ? L"Use alpha, as your runtime exposes it. If you stream with a colour key instead, press the "
-                                         L"thumbstick until it's the colour your streamer masks to passthrough."
-                                       : L"Alpha isn't exposed here: continue with the colour key. Press the thumbstick until it's the "
-                                         L"colour your streamer masks to passthrough (as set in it).";
+            std::wstring how = alphaOk
+                ? L"Use alpha. Streaming with a colour key? Press the thumbstick until it's your streamer's key colour."
+                : L"No alpha here: press the thumbstick until it's your streamer's key colour.";
             RECT box{ 50, y - 10, kGuideW - 50, 0 };
             RECT r1{ 80, y, kGuideW - 80, kGuideH }, r2{ 80, 0, kGuideW - 80, kGuideH };
             int h1 = height(now, fAction, r1);
@@ -3664,7 +3838,9 @@ static void RenderGuide() {
             text(how, fHow, cText, r2, DT_LEFT | DT_WORDBREAK);
             y = box.bottom + 36;
         }
-        for (const wchar_t* line : s1 ? kStep1 : kStep2) {
+        const std::vector<const wchar_t*>& steps = s1 ? kStep1 : s3 ? kStep3 : kStep2;
+        for (size_t i = 0; i < steps.size(); ++i) {
+            std::wstring line = Fmt(L"%d.  %ls", (int)i + 1, steps[i]);
             RECT r{ 60, y, kGuideW - 60, kGuideH };
             int h = height(line, fAction, r);
             text(line, fAction, cText, r, DT_LEFT | DT_WORDBREAK);
@@ -3675,8 +3851,8 @@ static void RenderGuide() {
         y += 30;
         std::wstring live = CalibReadout();
         if (!live.empty()) text(live, fTitle, RGB(255, 210, 120), { 60, y, kGuideW - 60, y + 70 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        text(L"Hold the button to cancel: your windows come back and the depth scale doesn't change.", fHow, cDim,
-            { 60, kCalibBtn.top - 70, kGuideW - 60, kCalibBtn.top - 16 }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        text(L"Hold the button to cancel.", fHow, cDim, { 60, kCalibBtn.top - 70, kGuideW - 60, kCalibBtn.top - 16 },
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     }
     // Calibrate depth button (1.7.0). Idle: tap starts calibrating, hold resets the game to x1.
     // Calibrating: tap goes to the next step / saves, hold cancels. Only once the game reports depth.
@@ -3699,7 +3875,8 @@ static void RenderGuide() {
         std::wstring label = held && g_calibHoldDone ? std::wstring(L"Done")
             : held                 ? std::wstring(g_calibrating ? L"Keep holding to cancel" : L"Keep holding to reset depth to x1")
             : g_calibStep == 1     ? std::wstring(L"Tap: the window is on the wheel")
-            : g_calibStep == 2     ? (k > 0 ? Fmt(L"Tap to save depth x%.2f", k) : std::wstring(L"Tap to finish"))
+            : g_calibStep == 2     ? std::wstring(L"Tap: the box reaches the game's wheel")
+            : g_calibStep == 3     ? (k > 0 ? Fmt(L"Tap to save depth x%.2f", k) : std::wstring(L"Tap to finish"))
             : g_depthScale != 1.0f ? Fmt(L"Calibrate depth (now x%.2f)", g_depthScale)
                                    : std::wstring(L"Calibrate depth with your wheel");
         text(label, fAction, RGB(245, 250, 255), { b.left + 24, b.top, b.right - 20, b.bottom },
@@ -4214,31 +4391,36 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             h.buttonLatched = false;
         }
         auto stick = [](float v) { return fabsf(v) < 0.3f ? 0.0f : (fabsf(v) - 0.3f) / 0.7f * (v > 0 ? 1.0f : -1.0f); };
-        if (h.laser && h.mode == GRAB_MOVE) {
+        // Depth calibration step 1: the flat window moves by your grab only, never the thumbstick
+        const bool calibFlat = h.win >= 0 && h.win < (int)g_windows.size() && g_windows[h.win].calib == 1;
+        if (h.laser && h.mode == GRAB_MOVE && !calibFlat) {
             // Holding a window with the laser: up / down pushes it away / pulls it closer,
             // left / right turns it.
-            float sy = stick(h.stickY), sx = stick(h.stickX);
+            const int lk = h.win >= 0 && h.win < (int)g_windows.size() ? g_windows[h.win].lock : 0;
+            float sy = (lk & LOCK_POS) ? 0 : stick(h.stickY), sx = stick(h.stickX);
             if (sy != 0) {
                 // Faster when far. Keep the window between 15 cm and 6 m in front of the controller.
                 float z0 = XMVectorGetZ(XMLoadFloat4x4(&h.rel).r[3]); // window centre in controller space
                 float dist = std::max(0.5f, -(z0 - h.push));
                 h.push = std::clamp(h.push + sy * dist * float(dt), z0 + 0.15f, std::max(z0 + 0.15f, z0 + 6.0f));
             }
-            // Turning: not for locked windows (they keep their angle; the snap button squares them up).
-            bool locked = h.win >= 0 && h.win < (int)g_windows.size() && g_windows[h.win].lock;
-            if (sx != 0 && !locked) h.turn -= sx * 1.5f * float(dt);
+            // Turning: not with its turn locked (the snap button still squares it up).
+            if (sx != 0 && !(lk & LOCK_TURN)) h.turn -= sx * 1.5f * float(dt);
         }
         // Thumbstick up / down: selected window deeper / shallower.
         else if (h.mode != GRAB_GUIDE && h.mode != GRAB_ALL && h.mode != GRAB_PRESET && h.mode != GRAB_HANDSEE && h.mode != GRAB_CALIB &&
             fabsf(h.stickY) > 0.3f && g_selected >= 0 && g_selected < (int)g_windows.size()) {
             Window& w = g_windows[g_selected];
             float s = (fabsf(h.stickY) - 0.3f) / 0.7f * (h.stickY > 0 ? 1.0f : -1.0f);
-            if (w.calib) { // depth calibration: up pushes the window away from you, down pulls it closer (20 cm/s)
+            if (w.calib) { // depth calibration, steps 2 and 3: up slides the box away along its line, down closer (20 cm/s)
                 XMVECTOR to = V(w.pos) - g_head;
                 float dist = XMVectorGetX(XMVector3Length(to));
-                if (dist > 0.01f) XMStoreFloat3(&w.pos, g_head + to * (std::clamp(dist + s * 0.2f * float(dt), 0.1f, 3.0f) / dist));
-                continue;
+                if (w.calib == 2 && CalibCorners()) g_calibT = std::clamp(g_calibT + s * 0.2f * float(dt), 0.1f, 3.0f);
+                else if (w.calib == 2 && dist > 0.01f)
+                    XMStoreFloat3(&w.pos, g_head + to * (std::clamp(dist + s * 0.2f * float(dt), 0.1f, 3.0f) / dist));
+                continue; // step 1: grab only
             }
+            if (w.lock & LOCK_DEPTH) continue; // depth locked
             // Up to 30 cm/s total depth, faster as the box gets bigger (so a deep box doesn't take ages).
             float rate = std::max(0.15f, w.hd * 0.8f);
             w.hd = std::clamp(w.hd + s * rate * float(dt), 0.0f, kMaxHalfDepth);
@@ -4466,13 +4648,21 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 oc[1] = 0.9f;
                 oc[2] = 0.2f;
             } else if (w.keep && w.hd <= 0) oc[2] *= 0.35f; // flat keep window: gold-ish
+            // Depth calibration step 3: the outline is the box's middle, to centre on the game's rim: bold orange.
+            const bool calibMid = w.calib == 2 && g_calibStep == 3;
+            if (calibMid) {
+                oc[0] = 1;
+                oc[1] = 0.55f;
+                oc[2] = 0.1f;
+            }
             // Spacing widens on big windows (at most ~250 outline dots each).
             float perLen = 0;
             for (size_t i = 0; i < per.size(); ++i) {
                 XMFLOAT2 a = per[i], b = per[(i + 1) % per.size()];
                 perLen += sqrtf((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
             }
-            const float gap = std::max(0.015f, perLen / 250), boxGap = std::max(0.03f, perLen / 100);
+            const float gap = calibMid ? 0.006f : std::max(0.015f, perLen / 250), boxGap = std::max(0.03f, perLen / 100);
+            const float dot = calibMid ? 0.0045f : selected ? 0.003f : 0.002f;
             for (size_t i = 0; i < per.size(); ++i) {
                 XMFLOAT2 a = per[i], b = per[(i + 1) % per.size()];
                 float len = sqrtf((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
@@ -4481,7 +4671,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     float t = float(s) / n;
                     XMFLOAT3 p;
                     XMStoreFloat3(&p, WinToWorld(w, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-                    g_uiInst.push_back({ p.x, p.y, p.z, (selected ? 0.003f : 0.002f) * FarScale(V(p)), oc[0], oc[1], oc[2], 1 });
+                    g_uiInst.push_back({ p.x, p.y, p.z, dot * FarScale(V(p)), oc[0], oc[1], oc[2], 1 });
                 }
             }
             // Box: dimmer outlines of the front and back faces (every ~3 cm) and the corner edges.
@@ -4492,6 +4682,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     bc[1] = oc[1] * 0.65f + 0.1f;
                     bc[2] = oc[2] * 0.2f;
                 } // keep box: gold
+                if (calibMid) bc[0] = bc[1] = bc[2] = 0.5f; // grey faces: the orange middle stands out
                 for (float z : { w.hd, -w.hd }) {
                     for (size_t i = 0; i < per.size(); ++i) {
                         XMFLOAT2 a = per[i], b = per[(i + 1) % per.size()];
@@ -4522,7 +4713,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     }
                 }
             }
-            if (!selected || w.calib) continue;
+            if (!selected || (w.calib && !CalibCorners())) continue; // calibration box: corner handles in step 3 only
             // Move, corner and rounding handles lie in the window's plane; buttons, depth and keep handles face you.
             XMVECTOR wq = XMLoadFloat4(&w.rot);
             XMVECTOR wr = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), wq), wu = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), wq);
@@ -4557,8 +4748,23 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 }
                 g_uiInst.push_back(u);
             };
+            if (w.calib) { // calibration box, step 3: only its corner handles (bigger, from the middle)
+                for (int k = 0; k < 4; ++k) {
+                    XMVECTOR at = WinToWorld(w, kCS[k][0] * w.hw, kCS[k][1] * w.hh);
+                    bool active = false, hover = RayOn(GRAB_CORNER, wi, k);
+                    for (auto& h : g_hand) {
+                        if (h.win == wi && h.corner == k && h.mode == GRAB_CORNER) active = true;
+                        if (h.active && Dist(V(h.pinchPt), at) < kCornerHit) hover = true;
+                    }
+                    float sx = kCS[k][0], sy = kCS[k][1];
+                    XMVECTOR diag = XMVector3Normalize(wr * sx + wu * sy), perp = XMVector3Normalize(wu * sx - wr * sy);
+                    icon(at, kCornerHandleR * (hover || active ? 1.25f : 1.0f), ICON_RESIZE, 1, active ? 1.0f : (hover ? 0.7f : 0.45f),
+                        active ? 0.5f : 0, diag, perp);
+                }
+                continue;
+            }
             // depth handle (green, wire box): pull towards you to make a box
-            {
+            if (!(w.lock & LOCK_DEPTH)) { // hidden while its depth is locked
                 bool active = false, hover = RayOn(GRAB_DEPTH, wi, -1);
                 for (auto& h : g_hand) {
                     if (h.win == wi && h.mode == GRAB_DEPTH) active = true;
@@ -4621,7 +4827,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             }
             auto gazeOn = [&](GrabMode m, int k) { return RayOn(m, wi, k); };
             // centre handle (blue, four-way arrow): move
-            {
+            if (!Pinned(w)) {
                 bool active = false, hover = gazeOn(GRAB_MOVE, -1);
                 for (auto& h : g_hand) {
                     if (h.win == wi && h.mode == GRAB_MOVE) active = true;
@@ -4643,7 +4849,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 DotText(s, at + XMVectorSet(0, (kButtonR * 1.25f + 0.008f) * fs + pitch * 3.5f, 0, 0), pitch, 1.0f, 0.92f, 0.45f);
             };
             // type button (purple): shows the outline it switches to (free shape, or back to a rectangle)
-            {
+            if (!(w.lock & LOCK_SHAPE)) {
                 XMVECTOR at = TargetPoint(w, GRAB_TYPE, -1);
                 bool hover = gazeOn(GRAB_TYPE, -1) || handHover(at, kButtonHit);
                 float s = hover ? 1.0f : 0.8f;
@@ -4674,7 +4880,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     "FACES: ALL BUT FRONT + FLOOR" };
                 if (hover) label(at, kFacesLabel[std::clamp(w.boxMode, 0, 3)]);
             }
-            if (!IsShape(w)) {
+            if (!IsShape(w) && !(w.lock & LOCK_SHAPE)) {
                 // circle button (teal): shows what it switches to (a circle, or back to a rectangle)
                 XMVECTOR at = TargetPoint(w, GRAB_CIRCLEBTN, -1);
                 bool hover = gazeOn(GRAB_CIRCLEBTN, -1) || handHover(at, kButtonHit);
@@ -4684,15 +4890,33 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 if (hover) label(at, w.ellipse ? "RECTANGLE" : "CIRCLE");
             }
             {
-                // lock button: gold with a closed padlock while the angle is locked, grey and open while not
+                // lock button: gold with a closed padlock while anything is locked, grey and open while not.
+                // A tap opens its list above it: each lock on (gold) / off (grey), named on its left.
                 XMVECTOR at = TargetPoint(w, GRAB_LOCKBTN, -1);
                 bool hover = gazeOn(GRAB_LOCKBTN, -1) || handHover(at, kButtonHit);
-                if (w.lock) icon(at, kButtonR * 1.25f, ICON_LOCK, 0.98f, 0.76f, 0.12f, face, face);
+                const bool open = LockMenuOpen(wi);
+                if (w.lock) icon(at, kButtonR * (hover || open ? 1.4f : 1.25f), ICON_LOCK, 0.98f, 0.76f, 0.12f, face, face);
                 else {
-                    float b = hover ? 0.62f : 0.42f;
-                    icon(at, kButtonR * (hover ? 1.25f : 1.0f), ICON_UNLOCK, b, b, b, face, face);
+                    float b = hover || open ? 0.62f : 0.42f;
+                    icon(at, kButtonR * (hover || open ? 1.25f : 1.0f), ICON_UNLOCK, b, b, b, face, face);
                 }
-                if (hover) label(at, w.lock ? "UNLOCK ANGLE" : "LOCK ANGLE");
+                if (hover && !open) label(at, "LOCKS");
+                for (int k = 0; open && k < kLockOpts; ++k) {
+                    XMVECTOR o = TargetPoint(w, GRAB_LOCKOPT, k);
+                    const int bits = kLockOpt[k].bits;
+                    const bool on = (w.lock & bits) == bits, oh = gazeOn(GRAB_LOCKOPT, k) || handHover(o, kButtonHit);
+                    const float fs = FarScale(o), r = kButtonR * 0.85f * (oh ? 1.25f : 1.0f);
+                    if (on) icon(o, r, ICON_LOCK, 0.98f, 0.76f, 0.12f, face, face);
+                    else icon(o, r, ICON_UNLOCK, oh ? 0.62f : 0.42f, oh ? 0.62f : 0.42f, oh ? 0.62f : 0.42f, face, face);
+                    // its name, ending just left of it (facing you, as DotText draws it)
+                    XMVECTOR right = XMVector3Cross(XMVectorSet(0, 1, 0, 0), g_head - o);
+                    if (XMVectorGetX(XMVector3Length(right)) < 1e-4f) continue;
+                    right = XMVector3Normalize(right);
+                    const float pitch = 0.0022f * fs, half = (strlen(kLockOpt[k].name) * 6 - 1) * 0.5f * pitch;
+                    const float lum = on ? 1.0f : (oh ? 0.9f : 0.7f);
+                    DotText(kLockOpt[k].name, o - right * (r * fs + 0.008f * fs + half), pitch, lum, on ? 0.85f * lum : lum,
+                        on ? 0.4f * lum : lum);
+                }
             }
             {
                 // snap button (pale blue, upright post): stand it upright / lay it level, square to the world
@@ -4704,6 +4928,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 if (hover) label(at, "SNAP UPRIGHT / LEVEL");
             }
             if (IsShape(w)) {
+                if (w.lock & LOCK_SHAPE) continue; // its points and draw button are hidden while its shape is locked
                 // draw button (white pencil button; red while armed)
                 XMVECTOR at = TargetPoint(w, GRAB_DRAWBTN, -1);
                 bool hover = gazeOn(GRAB_DRAWBTN, -1) || handHover(at, kButtonHit);
@@ -4736,10 +4961,11 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 float sx = kCS[k][0], sy = kCS[k][1];
                 XMVECTOR diag = XMVector3Normalize(wr * sx + wu * sy), perp = XMVector3Normalize(wu * sx - wr * sy);
                 float cr = kCornerHandleR * (hover || active ? 1.25f : 1.0f);
-                icon(WinToWorld(w, sx * w.hw, sy * w.hh), cr, ICON_RESIZE, 1, active ? 1.0f : (hover ? 0.7f : 0.45f), active ? 0.5f : 0,
-                    diag, perp);
+                if (!(w.lock & LOCK_SIZE)) // hidden while its size is locked
+                    icon(WinToWorld(w, sx * w.hw, sy * w.hh), cr, ICON_RESIZE, 1, active ? 1.0f : (hover ? 0.7f : 0.45f), active ? 0.5f : 0,
+                        diag, perp);
 
-                if (w.ellipse) continue; // circles have no rounding handles
+                if (w.ellipse || (w.lock & LOCK_SHAPE)) continue; // circles have no rounding handles; hidden while locked
                 XMFLOAT2 rh = RadiusHandleLocal(w, k);
                 bool rActive = false, rHover = gazeOn(GRAB_RADIUS, k);
                 for (auto& h : g_hand) {
@@ -6472,7 +6698,8 @@ static XrResult XRAPI_CALL Hook_xrReleaseSwapchainImage(XrSwapchain sc, const Xr
                 vspace = g_endSpace;
                 static bool loggedConvert = false;
                 if (!loggedConvert) {
-                    Log("Game locates views in a different space from its frames (offset %.2f, %.2f, %.2f m): using the frame's space, so "
+                    Log("Game locates views in a different space from its frames (offset %.2f, %.2f, %.2f m): using the frame's space, "
+                        "so "
                         "windows stay put in the world.\n",
                         base.pose.position.x, base.pose.position.y, base.pose.position.z);
                     loggedConvert = true;
@@ -6632,7 +6859,8 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
         if (now != g_gameDepth && (now == 1 || now == 3 || ++g_noDepthFrames > 90)) {
             g_gameDepth = now;
             if (now == 1)
-                Log("Game sends depth (XR_KHR_composition_layer_depth): near %.3f far %.1f, depth %.2f..%.2f%s. Box windows can use it.\n",
+                Log("Game sends depth (XR_KHR_composition_layer_depth): near %.3f far %.1f, depth %.2f..%.2f%s. Box windows can use "
+                    "it.\n",
                     vdepth[0].nearZ, vdepth[0].farZ, vdepth[0].minDepth, vdepth[0].maxDepth,
                     vdepth[0].nearZ > vdepth[0].farZ ? " (reversed)" : "");
             else if (now == 3)
@@ -6704,8 +6932,8 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
         poseOff += off;
         if (++poseFrames == 900) {
             if (poseOff)
-                Log("Cutouts drawn with poses differing from the submitted ones on %d of 900 frames (up to %.1f mm, %.2f deg).\n",
-                    poseOff, maxMm, maxDeg);
+                Log("Cutouts drawn with poses differing from the submitted ones on %d of 900 frames (up to %.1f mm, %.2f deg).\n", poseOff,
+                    maxMm, maxDeg);
             poseFrames = poseOff = 0;
             maxMm = maxDeg = 0;
         }
