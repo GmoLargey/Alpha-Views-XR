@@ -10,22 +10,39 @@
 #include "stb_truetype.h"
 #include "gesture_bmps.h"   // struct EmbeddedBmp kGestureBmps[] = { { L"FRAME", data, size }, ... }
 
-struct GuideFontFile { std::vector<unsigned char> data; stbtt_fontinfo info{}; bool ok = false; float fit = 1; };
+struct GuideFontFile {
+    std::vector<unsigned char> data;
+    stbtt_fontinfo info{};
+    bool ok = false;
+    float fit = 1;
+};
 static bool LoadGuideFontFile(GuideFontFile& f, const std::string& path, int weight) {
     if (path.empty()) return false;
     FILE* fp = fopen(path.c_str(), "rb");
     if (!fp) return false;
-    fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
-    if (sz <= 0) { fclose(fp); return false; }
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz <= 0) {
+        fclose(fp);
+        return false;
+    }
     f.data.resize((size_t)sz);
     size_t got = fread(f.data.data(), 1, (size_t)sz, fp);
     fclose(fp);
     int off = got == (size_t)sz ? stbtt_GetFontOffsetForIndex(f.data.data(), 0) : -1;
-    if (off < 0 || !stbtt_InitFont(&f.info, f.data.data(), off)) { f.data.clear(); return false; }
+    if (off < 0 || !stbtt_InitFont(&f.info, f.data.data(), off)) {
+        f.data.clear();
+        return false;
+    }
     f.ok = true;
     const char* abc = "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     float em = stbtt_ScaleForMappingEmToPixels(&f.info, 1), w = 0;
-    for (const char* p = abc; *p; ++p) { int adv, lsb; stbtt_GetCodepointHMetrics(&f.info, *p, &adv, &lsb); w += adv * em; }
+    for (const char* p = abc; *p; ++p) {
+        int adv, lsb;
+        stbtt_GetCodepointHMetrics(&f.info, *p, &adv, &lsb);
+        w += adv * em;
+    }
     const float kSegoeWidth[3] = { 29.02f, 30.05f, 31.30f };   // Segoe UI regular, semibold, bold: the string above, 1 px em
     f.fit = std::clamp(kSegoeWidth[weight] / std::max(1.0f, w), 0.8f, 1.0f);
     return true;
@@ -34,21 +51,26 @@ static std::string FindGuideFont(int weight) {   // 0 regular, 1 semibold, 2 bol
     static const char* kFc[3] = { "sans-serif", "sans-serif:semibold", "sans-serif:bold" };
     std::string cmd = std::string("fc-match -f '%{file}' '") + kFc[weight] + "' 2>/dev/null";
     if (FILE* p = popen(cmd.c_str(), "r")) {
-        char buf[1024] = ""; size_t n = fread(buf, 1, sizeof buf - 1, p); buf[n] = 0;
+        char buf[1024] = "";
+        size_t n = fread(buf, 1, sizeof buf - 1, p);
+        buf[n] = 0;
         pclose(p);
         std::string s = buf;
-        auto ends = [&](const char* e) { size_t l = strlen(e); return s.size() > l && strcasecmp(s.c_str() + s.size() - l, e) == 0; };
+        auto ends = [&](const char* e) {
+            size_t l = strlen(e);
+            return s.size() > l && strcasecmp(s.c_str() + s.size() - l, e) == 0;
+        };
         if ((ends(".ttf") || ends(".otf") || ends(".ttc")) && FileExists(s)) return s;
     }
-    static const char* kDirs[] = { "/usr/share/fonts/truetype/dejavu/", "/usr/share/fonts/TTF/", "/usr/share/fonts/dejavu/", "/usr/share/fonts/dejavu-sans-fonts/",
-                                   "/usr/share/fonts/noto/", "/usr/share/fonts/truetype/noto/", "/usr/share/fonts/google-noto/",
-                                   "/usr/share/fonts/liberation/", "/usr/share/fonts/truetype/liberation/", "/usr/share/fonts/liberation-sans/" };
-    static const char* kFiles[3][4] = {
-        { "DejaVuSans.ttf", "NotoSans-Regular.ttf", "LiberationSans-Regular.ttf", "" },
+    static const char* kDirs[] = { "/usr/share/fonts/truetype/dejavu/", "/usr/share/fonts/TTF/", "/usr/share/fonts/dejavu/",
+        "/usr/share/fonts/dejavu-sans-fonts/", "/usr/share/fonts/noto/", "/usr/share/fonts/truetype/noto/", "/usr/share/fonts/google-noto/",
+        "/usr/share/fonts/liberation/", "/usr/share/fonts/truetype/liberation/", "/usr/share/fonts/liberation-sans/" };
+    static const char* kFiles[3][4] = { { "DejaVuSans.ttf", "NotoSans-Regular.ttf", "LiberationSans-Regular.ttf", "" },
         { "NotoSans-SemiBold.ttf", "DejaVuSans-Bold.ttf", "NotoSans-Bold.ttf", "LiberationSans-Bold.ttf" },
         { "DejaVuSans-Bold.ttf", "NotoSans-Bold.ttf", "LiberationSans-Bold.ttf", "" } };
     for (const char* f : kFiles[weight])
-        for (const char* d : kDirs) if (*f && FileExists(std::string(d) + f)) return std::string(d) + f;
+        for (const char* d : kDirs)
+            if (*f && FileExists(std::string(d) + f)) return std::string(d) + f;
     return {};
 }
 static GuideFontFile g_guideFontFile[3];
@@ -57,7 +79,10 @@ struct GuideFont {
     GuideFontFile* file = nullptr;
     float scale = 0;
     int ascent = 0, descent = 0, lineH = 0;   // lineH: as Segoe UI's (1.33 em)
-    struct Glyph { std::vector<uint8_t> a; int w = 0, h = 0, x0 = 0, y0 = 0; };
+    struct Glyph {
+        std::vector<uint8_t> a;
+        int w = 0, h = 0, x0 = 0, y0 = 0;
+    };
     std::map<uint32_t, Glyph> cache;   // codepoint * 4 + quarter-pixel offset
     bool Init(int weight, float px) {
         static bool tried = false;
@@ -73,20 +98,27 @@ struct GuideFont {
                     for (int j : { 0, 2, 1 })
                         if (g_guideFontFile[j].ok) {
                             g_guideFontFile[i] = g_guideFontFile[j];
-                            stbtt_InitFont(&g_guideFontFile[i].info, g_guideFontFile[i].data.data(), stbtt_GetFontOffsetForIndex(g_guideFontFile[i].data.data(), 0));
+                            stbtt_InitFont(&g_guideFontFile[i].info, g_guideFontFile[i].data.data(),
+                                stbtt_GetFontOffsetForIndex(g_guideFontFile[i].data.data(), 0));
                             break;
                         }
         }
         file = &g_guideFontFile[weight];
         if (!file->ok) return false;
         scale = stbtt_ScaleForMappingEmToPixels(&file->info, px * file->fit);   // as GDI's CreateFont(-px)
-        int a, d, g; stbtt_GetFontVMetrics(&file->info, &a, &d, &g);
-        ascent = (int)ceilf(a * scale); descent = (int)floorf(d * scale);
+        int a, d, g;
+        stbtt_GetFontVMetrics(&file->info, &a, &d, &g);
+        ascent = (int)ceilf(a * scale);
+        descent = (int)floorf(d * scale);
         lineH = std::max(ascent - descent, (int)lroundf(px * 1.33f));
         return true;
     }
     bool Ok() const { return file && file->ok; }
-    float Advance(uint32_t cp) const { int adv, lsb; stbtt_GetCodepointHMetrics(&file->info, (int)cp, &adv, &lsb); return adv * scale; }
+    float Advance(uint32_t cp) const {
+        int adv, lsb;
+        stbtt_GetCodepointHMetrics(&file->info, (int)cp, &adv, &lsb);
+        return adv * scale;
+    }
     float Kern(uint32_t a, uint32_t b) const { return stbtt_GetCodepointKernAdvance(&file->info, (int)a, (int)b) * scale; }
     bool Has(uint32_t cp) const { return stbtt_FindGlyphIndex(&file->info, (int)cp) != 0; }
     const Glyph& Get(uint32_t cp, int sub) {
@@ -96,7 +128,10 @@ struct GuideFont {
         float sx = sub * 0.25f;
         int x0, y0, x1, y1;
         stbtt_GetCodepointBitmapBoxSubpixel(&file->info, (int)cp, scale, scale, sx, 0, &x0, &y0, &x1, &y1);
-        g.w = x1 - x0; g.h = y1 - y0; g.x0 = x0; g.y0 = y0;
+        g.w = x1 - x0;
+        g.h = y1 - y0;
+        g.x0 = x0;
+        g.y0 = y0;
         if (g.w > 0 && g.h > 0) {
             g.a.assign((size_t)g.w * g.h, 0);
             stbtt_MakeCodepointBitmapSubpixel(&file->info, g.a.data(), g.w, g.h, g.w, scale, scale, sx, 0, (int)cp);
@@ -115,7 +150,8 @@ struct GuideCanvas {
         float s[3] = { float(c & 255), float((c >> 8) & 255), float((c >> 16) & 255) };   // r g b
         float o[3] = { float((d >> 16) & 255), float((d >> 8) & 255), float(d & 255) };
         a = std::min(a, 1.0f);
-        uint32_t r = (uint32_t)(o[0] + (s[0] - o[0]) * a + 0.5f), g = (uint32_t)(o[1] + (s[1] - o[1]) * a + 0.5f), b = (uint32_t)(o[2] + (s[2] - o[2]) * a + 0.5f);
+        uint32_t r = (uint32_t)(o[0] + (s[0] - o[0]) * a + 0.5f), g = (uint32_t)(o[1] + (s[1] - o[1]) * a + 0.5f),
+                 b = (uint32_t)(o[2] + (s[2] - o[2]) * a + 0.5f);
         d = 0xFF000000u | (r << 16) | (g << 8) | b;
     }
     void Fill(RECT r, COLORREF c) {
@@ -126,7 +162,8 @@ struct GuideCanvas {
     // As GDI's RoundRect (rad = the corners' diameter); rad < 0: an ellipse.
     void Shape(RECT r, int rad, COLORREF c) {
         if (rad < 0) {
-            float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f, rx = (r.right - r.left) * 0.5f, ry = (r.bottom - r.top) * 0.5f;
+            float cx = (r.left + r.right) * 0.5f, cy = (r.top + r.bottom) * 0.5f, rx = (r.right - r.left) * 0.5f,
+                  ry = (r.bottom - r.top) * 0.5f;
             for (int y = std::max(0, (int)r.top); y < std::min(H, (int)r.bottom); ++y)
                 for (int x = std::max(0, (int)r.left); x < std::min(W, (int)r.right); ++x) {
                     float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry;
@@ -146,8 +183,14 @@ struct GuideCanvas {
     }
     static float Measure(const std::wstring& s, GuideFont* f) {
         if (!f || !f->Ok()) return 0;
-        float x = 0; uint32_t prev = 0;
-        for (wchar_t ch : s) { uint32_t cp = (uint32_t)ch; if (prev) x += f->Kern(prev, cp); x += f->Advance(cp); prev = cp; }
+        float x = 0;
+        uint32_t prev = 0;
+        for (wchar_t ch : s) {
+            uint32_t cp = (uint32_t)ch;
+            if (prev) x += f->Kern(prev, cp);
+            x += f->Advance(cp);
+            prev = cp;
+        }
         return x;
     }
     void Line(const std::wstring& s, GuideFont* f, COLORREF c, float x, int base, RECT clip) {
@@ -173,12 +216,22 @@ struct GuideCanvas {
     // As DrawText's lines: \n, word wrap (DT_WORDBREAK), "..." when too long (DT_END_ELLIPSIS).
     static std::vector<std::wstring> Lines(const std::wstring& s, GuideFont* f, float width, UINT flags) {
         std::vector<std::wstring> lines;
-        if (flags & DT_SINGLELINE) { std::wstring l = s; std::replace(l.begin(), l.end(), L'\n', L' '); lines.push_back(l); }
-        else {
+        if (flags & DT_SINGLELINE) {
+            std::wstring l = s;
+            std::replace(l.begin(), l.end(), L'\n', L' ');
+            lines.push_back(l);
+        } else {
             std::wstring cur;
             for (size_t i = 0; i <= s.size(); ++i) {
-                if (i < s.size() && s[i] != L'\n') { cur += s[i]; continue; }
-                if (!(flags & DT_WORDBREAK) || Measure(cur, f) <= width) { lines.push_back(cur); cur.clear(); continue; }
+                if (i < s.size() && s[i] != L'\n') {
+                    cur += s[i];
+                    continue;
+                }
+                if (!(flags & DT_WORDBREAK) || Measure(cur, f) <= width) {
+                    lines.push_back(cur);
+                    cur.clear();
+                    continue;
+                }
                 std::wstring line;
                 size_t p = 0;
                 while (p < cur.size()) {
@@ -186,8 +239,10 @@ struct GuideCanvas {
                     if (q == std::wstring::npos) q = cur.size();
                     std::wstring word = cur.substr(p, q - p);
                     std::wstring tryLine = line.empty() ? word : line + L" " + word;
-                    if (!line.empty() && Measure(tryLine, f) > width) { lines.push_back(line); line = word; }
-                    else line = tryLine;
+                    if (!line.empty() && Measure(tryLine, f) > width) {
+                        lines.push_back(line);
+                        line = word;
+                    } else line = tryLine;
                     p = q + 1;
                 }
                 lines.push_back(line);
@@ -215,7 +270,8 @@ struct GuideCanvas {
         for (auto& l : lines) {
             float w = Measure(l, f);
             float x = (flags & DT_CENTER) ? r.left + (width - w) * 0.5f : (flags & DT_RIGHT) ? r.right - w : (float)r.left;
-            Line(l, f, c, x, y + pad + f->ascent, { std::max((int)r.left, 0), std::max((int)r.top, 0), std::min((int)r.right, W), std::min((int)r.bottom, H) });
+            Line(l, f, c, x, y + pad + f->ascent,
+                { std::max((int)r.left, 0), std::max((int)r.top, 0), std::min((int)r.right, W), std::min((int)r.bottom, H) });
             y += f->lineH;
         }
     }
@@ -226,12 +282,17 @@ struct GuideCanvas {
     // A built-in 24-bit BMP, scaled (area average) into r.
     void Picture(const wchar_t* name, RECT r) {
         const EmbeddedBmp* e = nullptr;
-        for (auto& b : kGestureBmps) if (b.name && wcscmp(b.name, name) == 0) e = &b;
+        for (auto& b : kGestureBmps)
+            if (b.name && wcscmp(b.name, name) == 0) e = &b;
         if (!e || e->size < 54 || e->data[0] != 'B' || e->data[1] != 'M') return;
-        auto u32 = [&](size_t o) { return (uint32_t)e->data[o] | ((uint32_t)e->data[o + 1] << 8) | ((uint32_t)e->data[o + 2] << 16) | ((uint32_t)e->data[o + 3] << 24); };
+        auto u32 = [&](size_t o) {
+            return (uint32_t)e->data[o] | ((uint32_t)e->data[o + 1] << 8) | ((uint32_t)e->data[o + 2] << 16) |
+                ((uint32_t)e->data[o + 3] << 24);
+        };
         uint32_t off = u32(10);
         int bw = (int)u32(18), bh = (int)u32(22), bpp = e->data[28] | (e->data[29] << 8);
-        bool flip = bh > 0; bh = abs(bh);
+        bool flip = bh > 0;
+        bh = abs(bh);
         size_t stride = ((size_t)bw * 3 + 3) & ~(size_t)3;
         if (bpp != 24 || bw <= 0 || off + stride * bh > e->size) return;
         const int dw = r.right - r.left, dh = r.bottom - r.top;

@@ -47,8 +47,14 @@ static std::atomic<bool> g_camRun{ false };
 static vr::EVRTrackedCameraFrameType g_camFrameType = vr::VRTrackedCameraFrameType_MaximumUndistorted;
 static int g_camPoseMode = 0, g_camIndex = 0;
 
-static void CamSetStatus(const std::string& s) { std::lock_guard<std::mutex> l(g_camMx); g_camStatus = s; }
-static std::string CamStatus() { std::lock_guard<std::mutex> l(g_camMx); return g_camStatus; }
+static void CamSetStatus(const std::string& s) {
+    std::lock_guard<std::mutex> l(g_camMx);
+    g_camStatus = s;
+}
+static std::string CamStatus() {
+    std::lock_guard<std::mutex> l(g_camMx);
+    return g_camStatus;
+}
 
 static const char* kCamFrameName[3] = { "Distorted", "Undistorted", "MaximumUndistorted" };
 
@@ -56,8 +62,7 @@ static const char* kCamFrameName[3] = { "Distorted", "Undistorted", "MaximumUndi
 static std::string BesideLayer(const char* name) {
 #ifdef _WIN32
     HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       (LPCWSTR)&BesideLayer, &self);
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&BesideLayer, &self);
     char p[MAX_PATH] = {};
     GetModuleFileNameA(self, p, MAX_PATH);
     std::string s = p;
@@ -109,13 +114,22 @@ static bool CamDetect(bool steamvr) {
 #endif
     auto init = (PFN_Init)sym("VR_InitInternal2");
     auto iface = (PFN_Iface)sym("VR_GetGenericInterface");
-    if (!init || !iface) { Log("Headset camera: can't load %s, camera mode unavailable.\n", path.c_str()); return false; }
+    if (!init || !iface) {
+        Log("Headset camera: can't load %s, camera mode unavailable.\n", path.c_str());
+        return false;
+    }
     vr::EVRInitError e = vr::VRInitError_None;
     init(&e, vr::VRApplication_Background, nullptr);
-    if (e != vr::VRInitError_None) { Log("Headset camera: SteamVR connection failed (%d), camera mode unavailable.\n", (int)e); return false; }
+    if (e != vr::VRInitError_None) {
+        Log("Headset camera: SteamVR connection failed (%d), camera mode unavailable.\n", (int)e);
+        return false;
+    }
     g_vrSys = (vr::IVRSystem*)iface(vr::IVRSystem_Version, &e);
     g_vrCam = (vr::IVRTrackedCamera*)iface(vr::IVRTrackedCamera_Version, &e);
-    if (!g_vrSys || !g_vrCam) { Log("Headset camera: SteamVR has no camera interface (%d).\n", (int)e); return false; }
+    if (!g_vrSys || !g_vrCam) {
+        Log("Headset camera: SteamVR has no camera interface (%d).\n", (int)e);
+        return false;
+    }
     bool has = false;
     g_vrCam->HasCamera(vr::k_unTrackedDeviceIndex_Hmd, &has);
     const auto hmd = vr::k_unTrackedDeviceIndex_Hmd;
@@ -136,7 +150,8 @@ static float CamSecondsSince(uint64_t t) {
     if (!t) return 0;
 #ifdef _WIN32
     LARGE_INTEGER now, fq;
-    QueryPerformanceCounter(&now); QueryPerformanceFrequency(&fq);
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&fq);
     double s = ((double)now.QuadPart - (double)t) / (double)fq.QuadPart;
 #else
     timespec ts{};
@@ -147,8 +162,8 @@ static float CamSecondsSince(uint64_t t) {
 }
 
 static XMMATRIX CamFromHmd(const vr::HmdMatrix34_t& m) {   // OpenVR's column vectors -> row vectors
-    return XMMATRIX(m.m[0][0], m.m[1][0], m.m[2][0], 0, m.m[0][1], m.m[1][1], m.m[2][1], 0,
-                    m.m[0][2], m.m[1][2], m.m[2][2], 0, m.m[0][3], m.m[1][3], m.m[2][3], 1);
+    return XMMATRIX(m.m[0][0], m.m[1][0], m.m[2][0], 0, m.m[0][1], m.m[1][1], m.m[2][1], 0, m.m[0][2], m.m[1][2], m.m[2][2], 0, m.m[0][3],
+        m.m[1][3], m.m[2][3], 1);
 }
 
 static void CamPublish(CamPicture& back) {
@@ -177,11 +192,14 @@ static void CamFakeLoop() {
                 p[2] = (uint8_t)(bar ? 255 : 60);
                 p[3] = (x < 8 || y < 8 || x >= W - 8 || y >= H - 8) ? 0 : 255;
             }
-        back.w = W; back.h = H; back.seq = seq;
+        back.w = W;
+        back.h = H;
+        back.seq = seq;
         back.rect = { 0, 0, 1, 1 };
         back.alphaMask = true;
         back.eyeRelative = true;
-        XMStoreFloat4x4(&back.toClip, XMMatrixPerspectiveFovRH(80 * XM_PI / 180, tanf(50 * XM_PI / 180) / tanf(40 * XM_PI / 180), 0.05f, 100.0f));
+        XMStoreFloat4x4(
+            &back.toClip, XMMatrixPerspectiveFovRH(80 * XM_PI / 180, tanf(50 * XM_PI / 180) / tanf(40 * XM_PI / 180), 0.05f, 100.0f));
         CamPublish(back);
         std::this_thread::sleep_for(std::chrono::milliseconds(33));
     }
@@ -227,22 +245,34 @@ static void CamLoop() {
             e = tc->GetVideoStreamFrameBuffer(h, type, raw.data(), fbytes, &hdr, sizeof hdr);
         } else if (e == vr::VRTrackedCameraError_None) e = vr::VRTrackedCameraError_NoFrameAvailable;
         if (e != vr::VRTrackedCameraError_None) {
-            if ((int)e != lastErr) { Log("Camera frame: %s\n", tc->GetCameraErrorNameFromEnum(e)); lastErr = (int)e; }
+            if ((int)e != lastErr) {
+                Log("Camera frame: %s\n", tc->GetCameraErrorNameFromEnum(e));
+                lastErr = (int)e;
+            }
             CamSetStatus(e == vr::VRTrackedCameraError_NoFrameAvailable ? "waiting for pictures" : tc->GetCameraErrorNameFromEnum(e));
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             continue;
         }
         lastErr = -1;
-        if (hdr.nFrameSequence == lastSeq) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); continue; }
+        if (hdr.nFrameSequence == lastSeq) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
         lastSeq = hdr.nFrameSequence;
         // RGBA (or RGB, padded to RGBA).
         uint32_t bpp = fbytes / (fw * fh) >= 4 ? 4 : 3;
         back.px.resize(size_t(fw) * fh * 4);
         if (bpp == 4) memcpy(back.px.data(), raw.data(), back.px.size());
-        else for (size_t i = 0, n = size_t(fw) * fh; i < n; ++i) {
-            back.px[i * 4] = raw[i * 3]; back.px[i * 4 + 1] = raw[i * 3 + 1]; back.px[i * 4 + 2] = raw[i * 3 + 2]; back.px[i * 4 + 3] = 255;
-        }
-        back.w = fw; back.h = fh; back.seq = lastSeq ? lastSeq : 1;
+        else
+            for (size_t i = 0, n = size_t(fw) * fh; i < n; ++i) {
+                back.px[i * 4] = raw[i * 3];
+                back.px[i * 4 + 1] = raw[i * 3 + 1];
+                back.px[i * 4 + 2] = raw[i * 3 + 2];
+                back.px[i * 4 + 3] = 255;
+            }
+        back.w = fw;
+        back.h = fh;
+        back.seq = lastSeq ? lastSeq : 1;
         back.alphaMask = bpp == 4 && type == vr::VRTrackedCameraFrameType_MaximumUndistorted;
         back.eyeRelative = false;
         // The chosen camera's part of a stereo frame.
@@ -258,10 +288,11 @@ static void CamLoop() {
         // the camera's place on the headset.
         vr::HmdMatrix34_t c2hArr[4]{};
         vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
-        uint32_t got = sys->GetArrayTrackedDeviceProperty(hmd, vr::Prop_CameraToHeadTransforms_Matrix34_Array,
-                                                          vr::k_unHmdMatrix34PropertyTag, c2hArr, sizeof c2hArr, &pe);
-        XMMATRIX c2h = got >= (ci + 1) * sizeof(vr::HmdMatrix34_t) ? CamFromHmd(c2hArr[ci])
-                     : CamFromHmd(sys->GetMatrix34TrackedDeviceProperty(hmd, vr::Prop_CameraToHeadTransform_Matrix34));
+        uint32_t got = sys->GetArrayTrackedDeviceProperty(
+            hmd, vr::Prop_CameraToHeadTransforms_Matrix34_Array, vr::k_unHmdMatrix34PropertyTag, c2hArr, sizeof c2hArr, &pe);
+        XMMATRIX c2h = got >= (ci + 1) * sizeof(vr::HmdMatrix34_t)
+            ? CamFromHmd(c2hArr[ci])
+            : CamFromHmd(sys->GetMatrix34TrackedDeviceProperty(hmd, vr::Prop_CameraToHeadTransform_Matrix34));
         bool hdrPose = g_camPoseMode == 0 && hdr.trackedDevicePose.bPoseIsValid;
         float ago = CamSecondsSince(hdr.ulFrameExposureTime);
         XMMATRIX head = XMMatrixIdentity();
@@ -270,7 +301,10 @@ static void CamLoop() {
         else {
             vr::TrackedDevicePose_t past{};
             sys->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, -ago, &past, 1);
-            if (past.bPoseIsValid) { head = CamFromHmd(past.mDeviceToAbsoluteTracking); poseOk = true; }
+            if (past.bPoseIsValid) {
+                head = CamFromHmd(past.mDeviceToAbsoluteTracking);
+                poseOk = true;
+            }
         }
         if (!loggedPose) {
             Log("Camera pose: %s (header pose %s, frame %.0f ms old)\n", hdrPose ? "frame header" : "pose at exposure time",
@@ -281,11 +315,12 @@ static void CamLoop() {
         vr::HmdMatrix44_t pr{};
         tc->GetCameraProjection(hmd, ci, type, 0.05f, 100.0f, &pr);
         XMFLOAT4X4 prt;
-        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) prt.m[j][i] = pr.m[i][j];
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) prt.m[j][i] = pr.m[i][j];
         XMStoreFloat4x4(&back.toClip, XMMatrixInverse(nullptr, c2h * head) * XMLoadFloat4x4(&prt));
         if (!logged) {
-            Log("Camera pictures arriving: %s %ux%u (%u bytes a pixel), camera %d in u %.2f+%.2f v %.2f+%.2f\n",
-                kCamFrameName[type], fw, fh, bpp, ci, back.rect.x, back.rect.z, back.rect.y, back.rect.w);
+            Log("Camera pictures arriving: %s %ux%u (%u bytes a pixel), camera %d in u %.2f+%.2f v %.2f+%.2f\n", kCamFrameName[type], fw,
+                fh, bpp, ci, back.rect.x, back.rect.z, back.rect.y, back.rect.w);
             logged = true;
         }
         CamPublish(back);
@@ -303,7 +338,11 @@ static void CamSetWanted(bool want) {
         g_camThread = new std::thread(g_camFake ? CamFakeLoop : CamLoop);
     } else {
         g_camRun = false;
-        if (g_camThread) { g_camThread->join(); delete g_camThread; g_camThread = nullptr; }
+        if (g_camThread) {
+            g_camThread->join();
+            delete g_camThread;
+            g_camThread = nullptr;
+        }
         std::lock_guard<std::mutex> l(g_camMx);
         g_camMid = CamPicture();
         g_camMidNew = false;
@@ -325,11 +364,11 @@ struct CBCam {
     XMFLOAT4X4 worldToView;             // the game's world (frame space) -> this eye's view space
     XMFLOAT4X4 viewToCamClip;           // this eye's view space -> camera clip
     XMFLOAT4 camRect;                   // the camera's part of the picture: u0, v0, du, dv
-    XMFLOAT4 camInfo;                   // x = 1 camera mode, y = 1 linear target (decode sRGB), z = 1 alpha marks no data, w = 1 picture usable
+    XMFLOAT4 camInfo; // x = 1 camera mode, y = 1 linear target (decode sRGB), z = 1 alpha marks no data, w = 1 picture usable
 };
 
 // Where SteamVR's standing space (its OpenXR STAGE space) is in the game's frame space, this frame.
-static XrSpace g_stageSpace = XR_NULL_HANDLE;   // the layer's own STAGE reference space (SteamVR: its standing space)
+static XrSpace g_stageSpace = XR_NULL_HANDLE; // the layer's own STAGE reference space (SteamVR: its standing space)
 static XMFLOAT4X4 g_stageToWorld{};
 static bool g_stageOk = false;
 

@@ -129,6 +129,11 @@ CMake downloads the OpenXR and Vulkan headers, DirectXMath and stb_truetype. The
 pictures come from `packaging/gestures/*_120.bmp` (made on Windows by `gen_gestures.ps1`;
 included in the source package).
 
+### Code style
+
+`.clang-format` holds the code style (Visual Studio and VS Code use it when formatting). After changing
+the C++ files, run `clang-format -i` on them (clang-format 18+; Visual Studio installs it).
+
 ### Tests
 
 `tests/` has a pretend OpenXR runtime and game (`-DAVXR_HARNESS=ON`, needs the Vulkan SDK or

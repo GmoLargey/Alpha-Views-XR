@@ -41,12 +41,33 @@ using namespace DirectX;
 static FILE* g_log = nullptr;
 static void Log(const char* fmt, ...) {
     va_list a;
-    va_start(a, fmt); vprintf(fmt, a); va_end(a);
-    if (g_log) { va_start(a, fmt); vfprintf(g_log, fmt, a); va_end(a); fflush(g_log); }
+    va_start(a, fmt);
+    vprintf(fmt, a);
+    va_end(a);
+    if (g_log) {
+        va_start(a, fmt);
+        vfprintf(g_log, fmt, a);
+        va_end(a);
+        fflush(g_log);
+    }
 }
 
-#define XR_CHECK(x) do { XrResult r_ = (x); if (XR_FAILED(r_)) { Log("FAILED %s -> %d (line %d)\n", #x, (int)r_, __LINE__); return 1; } } while (0)
-#define HR_CHECK(x) do { HRESULT h_ = (x); if (FAILED(h_)) { Log("FAILED %s -> 0x%08X (line %d)\n", #x, (unsigned)h_, __LINE__); return 1; } } while (0)
+#define XR_CHECK(x) \
+    do { \
+        XrResult r_ = (x); \
+        if (XR_FAILED(r_)) { \
+            Log("FAILED %s -> %d (line %d)\n", #x, (int)r_, __LINE__); \
+            return 1; \
+        } \
+    } while (0)
+#define HR_CHECK(x) \
+    do { \
+        HRESULT h_ = (x); \
+        if (FAILED(h_)) { \
+            Log("FAILED %s -> 0x%08X (line %d)\n", #x, (unsigned)h_, __LINE__); \
+            return 1; \
+        } \
+    } while (0)
 
 static const char* BlendName(XrEnvironmentBlendMode m) {
     switch (m) {
@@ -65,7 +86,9 @@ VO vs(VI i) { VO o; o.pos = mul(float4(i.pos, 1), mvp); o.col = i.col; return o;
 float4 ps(VO i) : SV_TARGET { return float4(i.col, 1); }
 )";
 
-struct Vtx { float x, y, z, r, g, b; };
+struct Vtx {
+    float x, y, z, r, g, b;
+};
 
 struct Eye {
     XrSwapchain swapchain = XR_NULL_HANDLE;
@@ -94,7 +117,8 @@ int main() {
         xrEnumerateInstanceExtensionProperties(nullptr, 0, &ne, nullptr);
         std::vector<XrExtensionProperties> ep(ne, { XR_TYPE_EXTENSION_PROPERTIES });
         xrEnumerateInstanceExtensionProperties(nullptr, ne, &ne, ep.data());
-        for (auto& e : ep) if (strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME) == 0) depthExt = true;
+        for (auto& e : ep)
+            if (strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME) == 0) depthExt = true;
     }
     Log("Runtime depth layer extension: %s\n", depthExt ? "yes" : "no");
     const char* exts[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME };
@@ -109,8 +133,8 @@ int main() {
 
     XrInstanceProperties ip{ XR_TYPE_INSTANCE_PROPERTIES };
     xrGetInstanceProperties(instance, &ip);
-    Log("Runtime: %s %u.%u.%u\n", ip.runtimeName, XR_VERSION_MAJOR(ip.runtimeVersion),
-        XR_VERSION_MINOR(ip.runtimeVersion), XR_VERSION_PATCH(ip.runtimeVersion));
+    Log("Runtime: %s %u.%u.%u\n", ip.runtimeName, XR_VERSION_MAJOR(ip.runtimeVersion), XR_VERSION_MINOR(ip.runtimeVersion),
+        XR_VERSION_PATCH(ip.runtimeVersion));
 
     XrSystemGetInfo sgi{ XR_TYPE_SYSTEM_GET_INFO };
     sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -147,18 +171,20 @@ int main() {
     HR_CHECK(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory));
     IDXGIAdapter1* adapter = nullptr;
     for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
-        DXGI_ADAPTER_DESC1 d; adapter->GetDesc1(&d);
+        DXGI_ADAPTER_DESC1 d;
+        adapter->GetDesc1(&d);
         if (memcmp(&d.AdapterLuid, &req.adapterLuid, sizeof(LUID)) == 0) {
             Log("GPU: %ls\n", d.Description);
             break;
         }
-        adapter->Release(); adapter = nullptr;
+        adapter->Release();
+        adapter = nullptr;
     }
     D3D_FEATURE_LEVEL fl = std::max(req.minFeatureLevel, D3D_FEATURE_LEVEL_11_0);
     ID3D11Device* dev = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    HR_CHECK(D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
-        0, &fl, 1, D3D11_SDK_VERSION, &dev, nullptr, &ctx));
+    HR_CHECK(D3D11CreateDevice(
+        adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &dev, nullptr, &ctx));
 
     // ---------- Session ----------
     XrGraphicsBindingD3D11KHR gb{ XR_TYPE_GRAPHICS_BINDING_D3D11_KHR };
@@ -180,21 +206,31 @@ int main() {
     xrEnumerateSwapchainFormats(session, 0, &nf, nullptr);
     std::vector<int64_t> formats(nf);
     xrEnumerateSwapchainFormats(session, nf, &nf, formats.data());
-    const DXGI_FORMAT preferred[] = { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-                                      DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM,
-                                      DXGI_FORMAT_R16G16B16A16_FLOAT };
+    const DXGI_FORMAT preferred[] = { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM,
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT };
     DXGI_FORMAT colorFmt = DXGI_FORMAT_UNKNOWN;
     for (auto p : preferred) {
-        for (auto f : formats) if (f == p) { colorFmt = p; break; }
+        for (auto f : formats)
+            if (f == p) {
+                colorFmt = p;
+                break;
+            }
         if (colorFmt != DXGI_FORMAT_UNKNOWN) break;
     }
-    if (colorFmt == DXGI_FORMAT_UNKNOWN) { Log("No RGBA swapchain format available.\n"); return 1; }
+    if (colorFmt == DXGI_FORMAT_UNKNOWN) {
+        Log("No RGBA swapchain format available.\n");
+        return 1;
+    }
     Log("Swapchain format: DXGI %d\n", (int)colorFmt);
     DXGI_FORMAT depthFmt = DXGI_FORMAT_UNKNOWN;
     if (depthExt) {
         const DXGI_FORMAT dpref[] = { DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D16_UNORM };
         for (auto p : dpref) {
-            for (auto f : formats) if (f == p) { depthFmt = p; break; }
+            for (auto f : formats)
+                if (f == p) {
+                    depthFmt = p;
+                    break;
+                }
             if (depthFmt != DXGI_FORMAT_UNKNOWN) break;
         }
         Log("Depth swapchain format: %s\n", depthFmt ? std::to_string((int)depthFmt).c_str() : "none offered");
@@ -215,8 +251,11 @@ int main() {
         sc.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
         sc.format = colorFmt;
         sc.sampleCount = 1;
-        sc.width = eye.w; sc.height = eye.h;
-        sc.faceCount = 1; sc.arraySize = 1; sc.mipCount = 1;
+        sc.width = eye.w;
+        sc.height = eye.h;
+        sc.faceCount = 1;
+        sc.arraySize = 1;
+        sc.mipCount = 1;
         XR_CHECK(xrCreateSwapchain(session, &sc, &eye.swapchain));
 
         uint32_t ni = 0;
@@ -232,8 +271,12 @@ int main() {
             eye.rtvs.push_back(rtv);
         }
         D3D11_TEXTURE2D_DESC dd{};
-        dd.Width = eye.w; dd.Height = eye.h; dd.MipLevels = 1; dd.ArraySize = 1;
-        dd.Format = DXGI_FORMAT_D32_FLOAT; dd.SampleDesc.Count = 1;
+        dd.Width = eye.w;
+        dd.Height = eye.h;
+        dd.MipLevels = 1;
+        dd.ArraySize = 1;
+        dd.Format = DXGI_FORMAT_D32_FLOAT;
+        dd.SampleDesc.Count = 1;
         dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         ID3D11Texture2D* dt = nullptr;
         HR_CHECK(dev->CreateTexture2D(&dd, nullptr, &dt));
@@ -274,7 +317,8 @@ int main() {
         Log("Shader compile failed: %s\n", err ? (char*)err->GetBufferPointer() : "?");
         return 1;
     }
-    ID3D11VertexShader* vs = nullptr; ID3D11PixelShader* ps = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
     HR_CHECK(dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs));
     HR_CHECK(dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps));
     D3D11_INPUT_ELEMENT_DESC ied[] = {
@@ -286,13 +330,22 @@ int main() {
 
     const float s = 0.15f; // 30 cm cube
     Vtx verts[] = {
-        {-s,-s,-s, 1,0,0}, { s,-s,-s, 0,1,0}, { s, s,-s, 0,0,1}, {-s, s,-s, 1,1,0},
-        {-s,-s, s, 1,0,1}, { s,-s, s, 0,1,1}, { s, s, s, 1,1,1}, {-s, s, s, 1,.5f,0},
+        { -s, -s, -s, 1, 0, 0 },
+        { s, -s, -s, 0, 1, 0 },
+        { s, s, -s, 0, 0, 1 },
+        { -s, s, -s, 1, 1, 0 },
+        { -s, -s, s, 1, 0, 1 },
+        { s, -s, s, 0, 1, 1 },
+        { s, s, s, 1, 1, 1 },
+        { -s, s, s, 1, .5f, 0 },
         // back panel (drawn with its own still model matrix), 1.2 x 0.8 m
-        {-0.6f,-0.4f,0, .3f,.3f,.35f}, { 0.6f,-0.4f,0, .3f,.3f,.35f}, { 0.6f,0.4f,0, .5f,.5f,.6f}, {-0.6f,0.4f,0, .5f,.5f,.6f},
+        { -0.6f, -0.4f, 0, .3f, .3f, .35f },
+        { 0.6f, -0.4f, 0, .3f, .3f, .35f },
+        { 0.6f, 0.4f, 0, .5f, .5f, .6f },
+        { -0.6f, 0.4f, 0, .5f, .5f, .6f },
     };
-    uint16_t idx[] = { 0,1,2, 0,2,3,  4,6,5, 4,7,6,  0,4,5, 0,5,1,  3,2,6, 3,6,7,  0,3,7, 0,7,4,  1,5,6, 1,6,2,
-                       8,9,10, 8,10,11 };
+    uint16_t idx[] = { 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2, 8, 9, 10,
+        8, 10, 11 };
     D3D11_BUFFER_DESC bd{ sizeof(verts), D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER };
     D3D11_SUBRESOURCE_DATA sd{ verts };
     ID3D11Buffer *vb = nullptr, *ib = nullptr, *cb = nullptr;
@@ -304,11 +357,15 @@ int main() {
     HR_CHECK(dev->CreateBuffer(&bd, nullptr, &cb));
 
     D3D11_RASTERIZER_DESC rsd{};
-    rsd.FillMode = D3D11_FILL_SOLID; rsd.CullMode = D3D11_CULL_NONE; rsd.DepthClipEnable = TRUE;
+    rsd.FillMode = D3D11_FILL_SOLID;
+    rsd.CullMode = D3D11_CULL_NONE;
+    rsd.DepthClipEnable = TRUE;
     ID3D11RasterizerState* rs = nullptr;
     HR_CHECK(dev->CreateRasterizerState(&rsd, &rs));
     D3D11_DEPTH_STENCIL_DESC dsd{};
-    dsd.DepthEnable = TRUE; dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dsd.DepthFunc = D3D11_COMPARISON_LESS;
+    dsd.DepthEnable = TRUE;
+    dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    dsd.DepthFunc = D3D11_COMPARISON_LESS;
     ID3D11DepthStencilState* dss = nullptr;
     HR_CHECK(dev->CreateDepthStencilState(&dsd, &dss));
 
@@ -326,14 +383,22 @@ int main() {
         prevKeys[vk] = down;
         return hit;
     };
-    LARGE_INTEGER freq, t0; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&t0);
+    LARGE_INTEGER freq, t0;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
     bool loggedFirstFrame = false;
 
     bool placed = false;   // scene anchored to the head; false = place it again next frame
     while (running) {
-        if (pressed('R')) { placed = false; Log("R -> scene re-placed in front of you\n"); }
+        if (pressed('R')) {
+            placed = false;
+            Log("R -> scene re-placed in front of you\n");
+        }
         // Keys
-        if (pressed(VK_ESCAPE)) { Log("Esc -> exiting\n"); xrRequestExitSession(session); }
+        if (pressed(VK_ESCAPE)) {
+            Log("Esc -> exiting\n");
+            xrRequestExitSession(session);
+        }
         int newMode = 0;
         if (pressed('1')) newMode = 1;
         if (pressed('2')) newMode = 2;
@@ -341,7 +406,7 @@ int main() {
         if (pressed('4')) newMode = 4;
         if (newMode) {
             bgMode = newMode;
-            const float modes[5][4] = { {}, {0,0,0,0}, {1,0,1,0}, {0.05f,0.05f,0.3f,1}, {0,0,0,0.5f} };
+            const float modes[5][4] = { {}, { 0, 0, 0, 0 }, { 1, 0, 1, 0 }, { 0.05f, 0.05f, 0.3f, 1 }, { 0, 0, 0, 0.5f } };
             memcpy(bg, modes[bgMode], sizeof(bg));
             const char* names[] = { "", "transparent black", "transparent magenta", "solid blue (control)", "half alpha" };
             Log("Background: %s\n", names[bgMode]);
@@ -351,8 +416,8 @@ int main() {
             Log("Sending depth: %s\n", sendDepth ? "yes" : "no");
         }
         if (pressed('O') && hasAlpha && hasOpaque) {
-            blend = (blend == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) ? XR_ENVIRONMENT_BLEND_MODE_OPAQUE
-                                                                    : XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;
+            blend =
+                (blend == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) ? XR_ENVIRONMENT_BLEND_MODE_OPAQUE : XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;
             Log("Blend mode: %s\n", BlendName(blend));
         }
 
@@ -383,7 +448,10 @@ int main() {
             }
             ev = { XR_TYPE_EVENT_DATA_BUFFER };
         }
-        if (!sessionRunning) { Sleep(50); continue; }
+        if (!sessionRunning) {
+            Sleep(50);
+            continue;
+        }
 
         // Frame
         XrFrameState fs{ XR_TYPE_FRAME_STATE };
@@ -405,7 +473,8 @@ int main() {
             uint32_t vcount = 0;
             XR_CHECK(xrLocateViews(session, &vli, &vs_, nv, &vcount, views.data()));
 
-            LARGE_INTEGER now; QueryPerformanceCounter(&now);
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
             float t = float(now.QuadPart - t0.QuadPart) / float(freq.QuadPart);
             // Cube: 10 cm below eye level, 60 cm ahead: within reach, so a hand can go behind it
             // (tests "hands behind objects"). The scene is placed in front of where the headset faces when
@@ -415,10 +484,10 @@ int main() {
             static XMMATRIX anchor = XMMatrixIdentity();
             static float anchorY = 0, placedAt = -100;
             // (A runtime that never sets the "tracked" bit is trusted after 3 s.)
-            const XrViewStateFlags need = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT |
-                                          (t < 3 ? XR_VIEW_STATE_POSITION_TRACKED_BIT : 0);
+            const XrViewStateFlags need =
+                XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT | (t < 3 ? XR_VIEW_STATE_POSITION_TRACKED_BIT : 0);
             const bool tracked = vcount > 0 && (vs_.viewStateFlags & need) == need &&
-                                 fabsf(views[0].pose.position.x) + fabsf(views[0].pose.position.y) + fabsf(views[0].pose.position.z) > 1e-4f;
+                fabsf(views[0].pose.position.x) + fabsf(views[0].pose.position.y) + fabsf(views[0].pose.position.z) > 1e-4f;
             // Soon after placing, the head moved far up or down (headset picked up / put on): place again.
             if (placed && tracked && t - placedAt < 15 && fabsf(views[0].pose.position.y - anchorY) > 0.3f) {
                 placed = false;
@@ -426,13 +495,16 @@ int main() {
             }
             if (!placed && tracked) {
                 const XrPosef& hp = views[0].pose;
-                anchorY = hp.position.y; placedAt = t;
+                anchorY = hp.position.y;
+                placedAt = t;
                 XMVECTOR q = XMVectorSet(hp.orientation.x, hp.orientation.y, hp.orientation.z, hp.orientation.w);
                 XMVECTOR fwd = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), q);
                 float yaw = atan2f(-XMVectorGetX(fwd), -XMVectorGetZ(fwd));
                 anchor = XMMatrixRotationY(yaw) * XMMatrixTranslation(hp.position.x, hp.position.y, hp.position.z);
-                XMFLOAT3 c; XMStoreFloat3(&c, XMVector3TransformCoord(XMVectorSet(0, kCubeY, kCubeZ, 1), anchor));
-                XMFLOAT4 r; XMStoreFloat4(&r, XMQuaternionRotationRollPitchYaw(0, yaw, 0));
+                XMFLOAT3 c;
+                XMStoreFloat3(&c, XMVector3TransformCoord(XMVectorSet(0, kCubeY, kCubeZ, 1), anchor));
+                XMFLOAT4 r;
+                XMStoreFloat4(&r, XMQuaternionRotationRollPitchYaw(0, yaw, 0));
                 Log("Scene anchor: cube centre %.4f %.4f %.4f, facing quat %.4f %.4f %.4f %.4f\n", c.x, c.y, c.z, r.x, r.y, r.z, r.w);
                 placed = true;
             }
@@ -460,8 +532,8 @@ int main() {
                     XMVectorSet(p.position.x, p.position.y, p.position.z, 1));
                 XMMATRIX view = XMMatrixInverse(nullptr, camWorld);
                 const float n = 0.05f, fa = 100.0f;
-                XMMATRIX proj = XMMatrixPerspectiveOffCenterRH(tanf(f.angleLeft) * n, tanf(f.angleRight) * n,
-                    tanf(f.angleDown) * n, tanf(f.angleUp) * n, n, fa);
+                XMMATRIX proj = XMMatrixPerspectiveOffCenterRH(
+                    tanf(f.angleLeft) * n, tanf(f.angleRight) * n, tanf(f.angleDown) * n, tanf(f.angleUp) * n, n, fa);
                 XMFLOAT4X4 mvp;
                 XMStoreFloat4x4(&mvp, XMMatrixTranspose(model * view * proj));
                 ctx->UpdateSubresource(cb, 0, nullptr, &mvp, 0, 0);
@@ -496,17 +568,18 @@ int main() {
                 pviews[e].pose = p;
                 pviews[e].fov = f;
                 pviews[e].subImage.swapchain = eye.swapchain;
-                pviews[e].subImage.imageRect = { {0, 0}, {eye.w, eye.h} };
+                pviews[e].subImage.imageRect = { { 0, 0 }, { eye.w, eye.h } };
                 if (eye.depthSwapchain && sendDepth) {
                     dinfo[e].subImage.swapchain = eye.depthSwapchain;
-                    dinfo[e].subImage.imageRect = { {0, 0}, {eye.w, eye.h} };
-                    dinfo[e].minDepth = 0; dinfo[e].maxDepth = 1;
-                    dinfo[e].nearZ = n; dinfo[e].farZ = fa;
+                    dinfo[e].subImage.imageRect = { { 0, 0 }, { eye.w, eye.h } };
+                    dinfo[e].minDepth = 0;
+                    dinfo[e].maxDepth = 1;
+                    dinfo[e].nearZ = n;
+                    dinfo[e].farZ = fa;
                     pviews[e].next = &dinfo[e];
                 }
             }
-            layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
-                               XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
             layer.space = space;
             layer.viewCount = nv;
             layer.views = pviews.data();
@@ -520,7 +593,10 @@ int main() {
         fei.layerCount = haveLayer ? 1 : 0;
         fei.layers = layers;
         XrResult er = xrEndFrame(session, &fei);
-        if (XR_FAILED(er)) { Log("xrEndFrame failed: %d (blend %s)\n", (int)er, BlendName(blend)); return 1; }
+        if (XR_FAILED(er)) {
+            Log("xrEndFrame failed: %d (blend %s)\n", (int)er, BlendName(blend));
+            return 1;
+        }
         if (haveLayer && !loggedFirstFrame) {
             Log("First frame submitted. Blend mode %s, background transparent black.\n", BlendName(blend));
             loggedFirstFrame = true;

@@ -117,6 +117,7 @@ Copy-Item "$root\packaging\opencomposite\*" "$src\packaging\opencomposite"
 Copy-Item "$root\packaging\gestures\*_120.bmp" "$src\packaging\gestures"
 Copy-Item "$root\packaging\source\README.md" "$src\README.md"
 Copy-Item "$root\packaging\source\gitignore.txt" "$src\.gitignore"
+Copy-Item "$root\.clang-format", "$root\.clang-format-ignore" $src
 # Plain GPL text (no header) so GitHub recognises the licence.
 $gpl = Get-Content "$root\packaging\LICENSE.txt" -Raw
 $at = $gpl.IndexOf('                    GNU GENERAL PUBLIC LICENSE')

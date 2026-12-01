@@ -1,0 +1,38 @@
+# Alpha Views XR code style (clang-format 18+; Visual Studio and VS Code pick this up).
+# Run: clang-format -i layer.cpp render_vk.h camera_vr.h guide_font.h linux/sal.h test_scene/*.cpp tests/*.cpp
+Language: Cpp
+BasedOnStyle: LLVM
+ColumnLimit: 140
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+BreakBeforeBraces: Attach
+IndentCaseLabels: false
+IndentPPDirectives: None
+PointerAlignment: Left
+SortIncludes: Never
+ReflowComments: false
+FixNamespaceComments: false
+Cpp11BracedListStyle: false
+SpaceAfterCStyleCast: false
+# Short things stay on one line
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+AllowShortEnumsOnASingleLine: true
+# Continuation lines: indented, not lined up under the opening bracket
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+AlignEscapedNewlines: DontAlign
+BreakBeforeTernaryOperators: true
+# Hand-aligned trailing comments are kept as written
+AlignTrailingComments:
+  Kind: Leave
+MaxEmptyLinesToKeep: 2
+KeepEmptyLinesAtTheStartOfBlocks: false
+LineEnding: DeriveLF
+InsertNewlineAtEOF: true
