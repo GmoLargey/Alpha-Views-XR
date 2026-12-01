@@ -26,7 +26,8 @@ the keyboard.
 - **Hands behind objects:** game surfaces nearer than your hand cover it.
 - **Alpha, colour key or camera:** transparent, green / blue / pink, or the SteamVR headset
   camera. Saved per runtime.
-- **Hands, controllers or keyboard,** with an in-headset guide panel.
+- **Hands, controllers or keyboard,** with an in-headset guide panel. Without eye tracking, hands
+  and controllers point with a laser.
 - **Presets:** three window layouts per game.
 - **Games:** Direct3D 11 and Vulkan, 64 and 32-bit; Direct3D 12 experimental. Linux too.
 - **Test scene** to check it all before you play.

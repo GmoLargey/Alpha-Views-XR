@@ -1,40 +1,28 @@
-ALPHA VIEWS XR  v1.7.1  by GmoLargey
+ALPHA VIEWS XR  v1.8.0  by GmoLargey
 https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software (GNU GPL version 3).
-See your real hands, steering wheel and flight controls inside PC VR games with
-added depth support, using your headset's passthrough camera.
+See your real hands, wheel and flight controls inside PC VR games, through
+your headset's passthrough.
 
 NEW IN THIS VERSION
-- 1.7.1: tidier source code (shorter comments, .clang-format). No changes
-  in use.
-- Alpha Views XR Injector (1.7.0): runs OpenVR (SteamVR) games through
-  OpenComposite-Depth so Alpha Views XR works in them, with depth.
-  Desktop / Start menu icon. Not needed for OpenXR games.
-  Tested with Automobilista 2 and Half-Life: Alyx.
-- Calibrate depth (1.7.0): fixes boxes that cut at the wrong distance, from
-  the guide panel. Saved per game.
-- Button names (1.7.0): pointing at a window's buttons shows what they do;
-  the green box handle shows the box depth.
-- Earlier: hands and window see-through sliders, camera mode, Vulkan,
-  Linux, box faces, keep boxes, free shapes, key colours, presets and more
-  (see README.txt).
+- 1.8.0: hand laser (no eye tracking) for far windows and the guide panel;
+  steadier hand aim dot. Lock list: position, angles, size, depth, shape.
+  Depth calibration step 3 (centre the box on the rim). OpenVR games: windows
+  stay fixed (submitted poses), game input held back while editing, old
+  OpenComposite copies found and updated.
+- 1.7.0: Alpha Views XR Injector runs OpenVR (SteamVR) games with the layer
+  and depth. Calibrate depth on the guide panel. Button names when pointed at.
+- Earlier: see-through sliders, camera mode, Vulkan, Linux, box faces, keep
+  boxes, free shapes, key colours, presets and more (README.txt).
 
 BEFORE YOU START
-- Windows 10/11 (64-bit), and a headset with passthrough streaming PC VR.
-- Check the right OpenXR runtime is selected (the one for your streamer).
-  SteamVR-Settings.png in the install folder shows where to check it.
-- Passthrough: if your streamer or PC runtime has an alpha channel
-  (transparency), turn it on. If not, use its colour-key passthrough and pick
-  the same colour here (Ctrl+Alt+C).
-- Games must run in OpenXR mode with Direct3D 11 or Vulkan (Direct3D 12 is
-  experimental, Ctrl+Alt+D, see README). OpenVR (SteamVR) games: use Alpha
-  Views XR Injector (Start menu or desktop).
-- No eye tracking? Touch the handles directly with your hand or controller.
+- Windows 10/11 (64-bit), a headset with passthrough streaming PC VR.
+- Select your streamer's OpenXR runtime (see SteamVR-Settings.png).
+- Turn on your streamer's alpha option, or use its colour key and pick the
+  same colour here (Ctrl+Alt+C).
+- Games: OpenXR with Direct3D 11 or Vulkan. OpenVR games: use the Injector.
 
 AFTER INSTALLING
-Try the test scene first (Start menu: "Alpha Views XR test scene").
-Gestures.png, Controllers.png, Keyboard.png and Shapes.png in the install folder
-show all the controls. Full guide and troubleshooting: README.txt.
-
-A zip version (no installer) is also available separately.
+Try the test scene (Start menu). The pictures in the install folder show the
+controls; README.txt has the full guide. A zip version is also available.

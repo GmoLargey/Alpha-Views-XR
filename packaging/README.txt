@@ -1,4 +1,4 @@
-ALPHA VIEWS XR  v1.7.1
+ALPHA VIEWS XR  v1.8.0
 by GmoLargey  -  https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software under the GNU GPL version 3 (see LICENCE at the end).
@@ -72,6 +72,10 @@ Grab a window to select it. Pointing at a button shows its name.
 4a. HANDS
 =============================================================================
 Grab: look at a handle and pinch anywhere (eye tracking), or pinch it directly.
+Within reach: a dot shows where your pinch grabs; it learns from your pinches.
+No eye tracking: beyond arm's length a laser comes from each hand; point and
+pinch, like a controller (guide panel too). Box depth: pinch the green handle,
+pull towards you or push away.
 
 Gestures (hold about a second):
   Picture frame  both hands "L", thumbs together: edit mode, or new window
@@ -214,7 +218,7 @@ Log: %LOCALAPPDATA%\OpenComposite\logs\opencomposite.log
 =============================================================================
 INSTALL, FILES, UNINSTALL
 =============================================================================
-Install: AlphaViewsXR-Setup-1.7.1.exe, or extract the zip and run Install.bat.
+Install: AlphaViewsXR-Setup-1.8.0.exe, or extract the zip and run Install.bat.
 
 Files in %LOCALAPPDATA%\AlphaViewsXR:
   log.txt                   the last game's log (send it with problems)

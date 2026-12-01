@@ -255,7 +255,7 @@ struct Window {
     // Circle (1.4.0): an ellipse filling the window's width and height (a circle when square).
     // Not for free shapes. Corners, move, depth and keep all still work.
     bool ellipse = false;
-    // Locks (1.4.3 angle only; LOCK_* bits since 1.7.2): what grabbing and the handles may change. Angles are
+    // Locks (1.4.3 angle only; LOCK_* bits since 1.8.0): what grabbing and the handles may change. Angles are
     // held each on its own (tilt, turn, roll against the world). Only the snap button turns a locked window.
     int lock = 0;
     // Box faces (1.5.0): 0 whole box, 1 top + far wall, 2 far wall + floor, 3 all but front + floor. Modes 1-3 act as walls.
@@ -756,8 +756,10 @@ struct HandState {
     double profileCheck = -100;
     bool rawActive = false; // controller pose + trigger active, before ignoring emulated ones
     int jointSource = 0; // hand joints from: 0 = unknown, 1 = tracked hand, 2 = a controller
-    // laser (controllers, no eye tracking): aim ray, what it points at, how far
+    // laser (no eye tracking; controllers, and hands since 1.8.0): aim ray, what it points at, how far
     XMFLOAT3 aimO{}, aimD{ 0, 0, -1 };
+    bool aimSet = false; // hand aim: smoothing has a start
+    bool laserNear = false; // hand: within reach of what it would point at, so no laser (touch instead)
     GazeTarget ray;
     float rayLen = 0;
     bool laser = false; // this grab was made with the laser
@@ -776,6 +778,8 @@ struct HandState {
     double pinchStart = 0;
     XMFLOAT3 pinchStartPt{};
     XMFLOAT3 pinchAnchor{}; // hands: pinch point in palm space, fixed while pinching
+    XMFLOAT3 pinchLearn{}; // hands: where pinches land, palm space (the aim point between pinches)
+    bool pinchLearned = false;
     bool dragging = false; // hands: moved past the small dead zone since the pinch began
     // grab
     GrabMode mode = GRAB_NONE;
@@ -1309,7 +1313,7 @@ static bool ReadWindows(const std::string& path, bool* enabled) {
                 if (w.pts.size() < 3) w.pts.clear();
                 else UpdateShapeBounds(w);
             }
-            // Then the keep-box flag (0 / 1), then the circle flag (0 / 1), then the locks (0 / 1 angle, 1.4.3; LOCK_* bits, 1.7.2).
+            // Then the keep-box flag (0 / 1), then the circle flag (0 / 1), then the locks (0 / 1 angle, 1.4.3; LOCK_* bits, 1.8.0).
             int ell = 0, lock = 0;
             if (ok && sscanf(c, "%d%n", &keep, &adv) == 1) {
                 w.keep = keep != 0;
@@ -1318,7 +1322,7 @@ static bool ReadWindows(const std::string& path, bool* enabled) {
                     w.ellipse = ell != 0 && !IsShape(w);
                     c += adv;
                     if (sscanf(c, "%d%n", &lock, &adv) == 1) {
-                        w.lock = lock == 1 ? LOCK_ANGLE : (lock & LOCK_ALL); // 1: angle lock (before 1.7.2)
+                        w.lock = lock == 1 ? LOCK_ANGLE : (lock & LOCK_ALL); // 1: angle lock (before 1.8.0)
                         c += adv;
                         int bm = 0; // then the box face mode (1.5.0)
                         if (sscanf(c, "%d%n", &bm, &adv) == 1) {
@@ -1987,7 +1991,7 @@ static XMFLOAT2 TopButton(const Window& w, float x) {
     return { x * s, w.hh + 0.045f * s };
 }
 static XMFLOAT2 LockButtonLocal(const Window& w) { return TopButton(w, -0.09f); }
-// The lock button's list (1.7.2): a column of toggles above it, open while the window stays selected.
+// The lock button's list (1.8.0): a column of toggles above it, open while the window stays selected.
 static bool LockMenuOpen(int wi) { return wi >= 0 && g_lockMenu == wi && g_selected == wi; }
 static XMFLOAT2 LockOptLocal(const Window& w, int k) {
     XMFLOAT2 b = LockButtonLocal(w);
@@ -2199,13 +2203,13 @@ static bool LaserMode() { return g_edit && Now() - g_gazeLastValid > 2.0; }
 // Is a ray (eye gaze, or a controller laser) on this target? For highlighting.
 static bool RayOn(GrabMode m, int wi, int k) {
     if (g_gazeTarget.win == wi && g_gazeTarget.mode == m && g_gazeTarget.corner == k) return true;
-    for (int i = 2; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) // lasers: hands and controllers
         if (LaserMode() && g_hand[i].active && g_hand[i].ray.win == wi && g_hand[i].ray.mode == m && g_hand[i].ray.corner == k) return true;
     return false;
 }
 static bool RayOnWin(int wi) {
     if (g_gazeTarget.win == wi) return true;
-    for (int i = 2; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) // lasers: hands and controllers
         if (LaserMode() && g_hand[i].active && g_hand[i].ray.win == wi) return true;
     return false;
 }
@@ -2220,19 +2224,6 @@ static XMVECTOR LaserPlanePoint(const HandState& h, const Window& w) {
         if (t > 0.05f && t < 20) return o + d * t;
     }
     return o + d * h.grabDist;
-}
-// Laser on the depth dot: the point on the dot's front-back line closest to the ray.
-static XMVECTOR LaserDepthPoint(const HandState& h, const Window& w) {
-    XMVECTOR o = V(h.aimO), d = V(h.aimD);
-    XMVECTOR a = WinToWorld(w, w.hw + DepthOut(w), 0, 0);
-    XMVECTOR u = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&w.rot));
-    // closest points between lines a + s u and o + t d
-    float b = XMVectorGetX(XMVector3Dot(u, d));
-    XMVECTOR r = a - o;
-    float dd = XMVectorGetX(XMVector3Dot(u, r)), e = XMVectorGetX(XMVector3Dot(d, r));
-    float den = 1 - b * b;
-    float s = den > 1e-4f ? (b * e - dd) / den : 0;
-    return a + u * s;
 }
 
 static const char* GrabName(GrabMode m) {
@@ -2856,8 +2847,8 @@ static void BeginGrab(HandState& h) {
     h.laser = false;
     h.dragging = false;
     h.dragOffset = {};
-    // Controllers without eye tracking point with a laser; with eye tracking, look + trigger.
-    const bool useLaser = h.isCtl && LaserMode();
+    // Without eye tracking, controllers and hands point with a laser; with it, look + trigger / pinch.
+    const bool useLaser = LaserMode() && !h.laserNear;
     const GazeTarget gt = useLaser ? h.ray : g_gazeTarget;
     // 0. Draw armed: this pinch traces the new outline (unless it's on the draw button: cancel).
     if (g_drawArmed >= 0 && g_drawArmed < (int)g_windows.size() && IsShape(g_windows[g_drawArmed])) {
@@ -3091,9 +3082,9 @@ static void UpdateGrab(HandState& h) {
         return;
     }
     Window& w = g_windows[h.win];
-    // Laser on the depth dot: no dragging (it's hard to aim along the depth line). The
-    // thumbstick sets the depth while the dot is held.
-    if (h.laser && h.mode == GRAB_DEPTH) return;
+    // Controller laser on the depth dot: the thumbstick sets the depth while it's held. A hand laser drags it
+    // (UpdateGrab below: pulled towards you or pushed away).
+    if (h.laser && h.isCtl && h.mode == GRAB_DEPTH) return;
     XMVECTOR rayPt = V(h.aimO) + V(h.aimD) * h.grabDist;
     const bool onPlane =
         h.mode == GRAB_CORNER || h.mode == GRAB_RADIUS || h.mode == GRAB_POINT || h.mode == GRAB_TRACE || h.mode == GRAB_SEE;
@@ -3130,9 +3121,11 @@ static void UpdateGrab(HandState& h) {
     // Direct: the dot follows the hand. Eye grab: the dot moves by the hand's motion (scaled).
     XMVECTOR p = h.indirect ? V(h.targetStart) + handDelta * h.gain : V(h.pinchPt) + V(h.dragOffset);
     // Laser: the grabbed point rides on the ray. Corners, points and tracing follow where the ray
-    // meets the window's plane; the depth dot follows the ray along its front-back line.
+    // meets the window's plane.
     if (h.laser) {
-        if (h.mode == GRAB_DEPTH) p = LaserDepthPoint(h, w);
+        // Depth: by the hand / controller pulled towards you or pushed away (scaled for distance), not the ray, which
+        // runs almost along the depth line when the box faces you.
+        if (h.mode == GRAB_DEPTH) p = V(h.targetStart) + handDelta * h.gain;
         else if (onPlane) p = LaserPlanePoint(h, w) + (h.mode == GRAB_TRACE ? XMVectorZero() : V(h.dragOffset));
         else p = rayPt;
     }
@@ -3357,7 +3350,9 @@ static void GuideContent(GuideData& g) {
     g.hands = {
         { L"FRAME", L"New window", L"Picture frame with both hands" },
         { gaze ? L"GAZE" : L"DOTS", L"Grab a handle or window",
-            gaze ? L"Look at it, then pinch. Box: pull the green handle" : L"Pinch it. Box: pull the green handle" },
+            gaze        ? L"Look at it, then pinch. Box: pull the green handle"
+                : laser ? L"Point, or touch it, then pinch. Box: pull the green handle"
+                        : L"Pinch it. Box: pull the green handle" },
         { L"THUMBSUP", L"Save and finish", L"Thumbs up, hold" },
         { L"THUMBSDOWN", L"Delete window", L"Thumbs down, hold" },
         { L"VSIGN", L"Change cutout colour", L"V sign, hold" },
@@ -3991,7 +3986,7 @@ static void UpdateGuide(XrSpace space, XMVECTOR head, double dt, double now) {
     pointed(g_gazeTarget.mode, g_gazeTarget.corner);
     for (auto& h : g_hand) {
         if (!h.active || h.mode != GRAB_NONE) continue;
-        if (LaserMode() && h.isCtl) pointed(h.ray.mode, h.ray.corner);
+        if (LaserMode()) pointed(h.ray.mode, h.ray.corner);
         int k = -1;
         GrabMode m = GuideTouch(V(h.pinchPt), &k);
         pointed(m, k);
@@ -4016,6 +4011,67 @@ static void UpdateGuide(XrSpace space, XMVECTOR head, double dt, double now) {
     if (changed || now >= g_guideNextText) {
         g_guideNextText = now + 0.25;
         RenderGuide();
+    }
+}
+
+// Hand laser (1.8.0, no eye tracking): like a controller's. The ray runs from an estimated shoulder through the
+// index knuckle, which barely moves when you pinch, so pinching doesn't knock the aim. Smoothed against jitter.
+static void UpdateHandAim(HandState& h, bool right) {
+    XMVECTOR k = JP(h, XR_HAND_JOINT_INDEX_PROXIMAL_EXT);
+    XMVECTOR toHand = k - g_head;
+    XMVECTOR side = XMVector3Cross(XMVectorSet(0, 1, 0, 0), -toHand); // the head's right, roughly, towards the hand
+    side = XMVectorGetX(XMVector3Length(side)) > 1e-3f ? XMVector3Normalize(side) : XMVectorSet(1, 0, 0, 0);
+    XMVECTOR shoulder = g_head + XMVectorSet(0, -0.17f, 0, 0) + side * (right ? 0.17f : -0.17f);
+    XMVECTOR d = k - shoulder;
+    if (XMVectorGetX(XMVector3Length(d)) < 0.05f) return;
+    d = XMVector3Normalize(d);
+    if (h.aimSet) d = XMVector3Normalize(XMVectorLerp(V(h.aimD), d, h.pinching ? 0.25f : 0.4f));
+    h.aimSet = true;
+    XMStoreFloat3(&h.aimD, d);
+    XMStoreFloat3(&h.aimO, k);
+}
+// What a laser points at (edit mode, no eye tracking). Kept while grabbing.
+static void UpdateRay(HandState& h) {
+    if (!LaserMode()) h.ray = GazeTarget();
+    else if (h.mode == GRAB_NONE) h.ray = RayTarget(V(h.aimO), V(h.aimD), 4.0f, &h.rayLen);
+}
+// A hand within reach of a window (or its handles), of the guide panel, or of what it points at gets no laser:
+// pinching there is a touch. The laser is for things about an arm's length away or more.
+static bool HandNear(const HandState& h) {
+    const XMVECTOR p = V(h.pinchPt);
+    if (h.ray.mode != GRAB_NONE && h.rayLen < 0.45f) return true;
+    for (const Window& w : g_windows) {
+        XMFLOAT3 l = WorldToWin(w, p);
+        const float m = 0.15f * SpreadSide(w); // handles sit outside the window
+        if (fabsf(l.x) < w.hw + m + 0.1f && fabsf(l.y) < w.hh + m && fabsf(l.z) < w.hd + 0.2f) return true;
+    }
+    if (GuideLive()) {
+        XMFLOAT3 l = GuideLocal(p);
+        if (fabsf(l.x) < kGuideHalfW + 0.15f && fabsf(l.y) < kGuideHalfH + 0.15f && fabsf(l.z) < 0.25f) return true;
+    }
+    return false;
+}
+// Draw the laser: dots along the ray, up to what it points at (or what it holds).
+static void DrawLaser(const HandState& h) {
+    if (!LaserMode() || h.laserNear) return;
+    bool holding = h.laser && h.mode != GRAB_NONE;
+    bool onSomething = holding || h.ray.mode != GRAB_NONE;
+    float len = holding ? h.grabDist : (h.ray.mode != GRAB_NONE ? h.rayLen : 1.2f);
+    if (holding && h.mode == GRAB_MOVE && h.win >= 0 && h.win < (int)g_windows.size())
+        len = XMVectorGetX(XMVector3Dot(V(g_windows[h.win].pos) - V(h.aimO), V(h.aimD))); // follows push / pull
+    len = std::clamp(len, 0.05f, 8.0f);
+    float step = std::max(0.025f, len / 90); // at most ~90 dots, however far
+    XMVECTOR o = V(h.aimO), d = V(h.aimD);
+    for (float t = 0.06f; t < len; t += step) {
+        XMFLOAT3 q;
+        XMStoreFloat3(&q, o + d * t);
+        if (onSomething) g_uiInst.push_back({ q.x, q.y, q.z, 0.0018f, 0.45f, 0.9f, 1, 1 });
+        else g_uiInst.push_back({ q.x, q.y, q.z, 0.0014f, 0.6f, 0.6f, 0.6f, 1 });
+    }
+    if (onSomething) {
+        XMFLOAT3 q;
+        XMStoreFloat3(&q, o + d * len);
+        g_uiInst.push_back({ q.x, q.y, q.z, 0.006f, 0.45f, 0.9f, 1, 1 });
     }
 }
 
@@ -4121,11 +4177,16 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             if (h.mode != GRAB_NONE) EndGrab(h, now);
             h.pinching = false;
             h.thumbsUpSince = h.thumbsDownSince = -1;
+            h.aimSet = false;
             h.thumbsLatched = h.thumbsDownLatched = false;
             continue;
         }
         const XrQuaternionf& po = h.j[XR_HAND_JOINT_PALM_EXT].pose.orientation;
         h.grabRot = { po.x, po.y, po.z, po.w };
+        UpdateHandAim(h, hi == 1);
+        UpdateRay(h); // laser (edit mode, no eye tracking): what the hand points at
+        if (h.mode == GRAB_NONE) h.laserNear = LaserMode() && HandNear(h); // held as it was for a whole grab
+        if (h.laserNear) h.ray = GazeTarget();
 
         // Pinch: the system's own pinch (XR_EXT_hand_interaction) when available, else joint distance.
         XMVECTOR tt = JP(h, XR_HAND_JOINT_THUMB_TIP_EXT), it = JP(h, XR_HAND_JOINT_INDEX_TIP_EXT);
@@ -4158,14 +4219,24 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             float pd = Dist(tt, it);
             h.pinching = was ? pd < 0.04f : pd < 0.022f;
         } // Quest joints sit further apart when pinching
-        // While pinching, the grab point is pinned to the palm: fingers still closing or opening
-        // (and fingertip jitter) don't move it, only the hand does.
+        // The grab point lives in palm space, so only the hand moves it, never the fingers closing or opening (or their
+        // jitter). While pinching it's pinned where the pinch began. Between pinches (1.8.0) it sits where your pinches
+        // land, learned from them, so the aim dot stays still as your thumb and finger move and a pinch grabs right there.
+        // (The runtime's own pinch pose, when there is one, is used as it is.)
         {
             const XrPosef& pp = h.j[XR_HAND_JOINT_PALM_EXT].pose;
             XMMATRIX palm =
                 XMMatrixRotationQuaternion(Q(pp.orientation)) * XMMatrixTranslation(pp.position.x, pp.position.y, pp.position.z);
-            if (h.pinching && !was) XMStoreFloat3(&h.pinchAnchor, XMVector3TransformCoord(V(h.pinchPt), XMMatrixInverse(nullptr, palm)));
-            else if (h.pinching) XMStoreFloat3(&h.pinchPt, XMVector3TransformCoord(V(h.pinchAnchor), palm));
+            XMVECTOR here = XMVector3TransformCoord(V(h.pinchPt), XMMatrixInverse(nullptr, palm)); // tips' midpoint, palm space
+            if (h.pinching && !was) {
+                XMStoreFloat3(&h.pinchAnchor, !sysOk && h.pinchLearned ? V(h.pinchLearn) : here);
+                if (!sysOk && g_edit) { // learn from where this pinch really closed (not from gripping the wheel)
+                    XMStoreFloat3(&h.pinchLearn, h.pinchLearned ? XMVectorLerp(V(h.pinchLearn), here, 0.3f) : here);
+                    h.pinchLearned = true;
+                }
+            }
+            if (h.pinching) XMStoreFloat3(&h.pinchPt, XMVector3TransformCoord(V(h.pinchAnchor), palm));
+            else if (!sysOk && h.pinchLearned) XMStoreFloat3(&h.pinchPt, XMVector3TransformCoord(V(h.pinchLearn), palm));
         }
         if (h.pinching && !was) {
             h.pinchStart = now;
@@ -4175,6 +4246,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             if (h.mode != GRAB_NONE) EndGrab(h, now);
         }
         if (h.pinching && h.mode != GRAB_NONE) UpdateGrab(h);
+        DrawLaser(h);
 
         // Thumbs up only LOCKS IN edits (edit mode off). It never turns edit mode on, because a
         // thumb sticking out from the wheel rim looks just like a thumbs up.
@@ -4326,9 +4398,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             continue;
         }
 
-        // Laser (edit mode, no eye tracking): what the controller points at. Kept while grabbing.
-        if (!LaserMode()) h.ray = GazeTarget();
-        else if (h.mode == GRAB_NONE) h.ray = RayTarget(V(h.aimO), V(h.aimD), 4.0f, &h.rayLen);
+        UpdateRay(h); // laser (edit mode, no eye tracking): what the controller points at
 
         // Trigger = pinch.
         bool was = h.pinching;
@@ -4342,28 +4412,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
         }
         if (h.pinching && h.mode != GRAB_NONE) UpdateGrab(h);
 
-        // Draw the laser: dots along the ray, up to what it points at (or what it holds).
-        if (LaserMode()) {
-            bool holding = h.laser && h.mode != GRAB_NONE;
-            bool onSomething = holding || h.ray.mode != GRAB_NONE;
-            float len = holding ? h.grabDist : (h.ray.mode != GRAB_NONE ? h.rayLen : 1.2f);
-            if (holding && h.mode == GRAB_MOVE && h.win >= 0 && h.win < (int)g_windows.size())
-                len = XMVectorGetX(XMVector3Dot(V(g_windows[h.win].pos) - V(h.aimO), V(h.aimD))); // follows push / pull
-            len = std::clamp(len, 0.05f, 8.0f);
-            float step = std::max(0.025f, len / 90); // at most ~90 dots, however far
-            XMVECTOR o = V(h.aimO), d = V(h.aimD);
-            for (float t = 0.06f; t < len; t += step) {
-                XMFLOAT3 q;
-                XMStoreFloat3(&q, o + d * t);
-                if (onSomething) g_uiInst.push_back({ q.x, q.y, q.z, 0.0018f, 0.45f, 0.9f, 1, 1 });
-                else g_uiInst.push_back({ q.x, q.y, q.z, 0.0014f, 0.6f, 0.6f, 0.6f, 1 });
-            }
-            if (onSomething) {
-                XMFLOAT3 q;
-                XMStoreFloat3(&q, o + d * len);
-                g_uiInst.push_back({ q.x, q.y, q.z, 0.006f, 0.45f, 0.9f, 1, 1 });
-            }
-        }
+        DrawLaser(h);
 
         bool clicked = h.stickClick && !h.stickClickWas;
         h.stickClickWas = h.stickClick;
