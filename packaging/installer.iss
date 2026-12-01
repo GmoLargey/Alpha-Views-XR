@@ -211,8 +211,8 @@ begin
   Img.Parent := Page.Surface;
   Img.Bitmap.LoadFromFile(ExpandConstant('{tmp}\') + F);
   W := Img.Bitmap.Width * H div Img.Bitmap.Height;
-  if W > Page.SurfaceWidth * 60 div 100 then begin
-    W := Page.SurfaceWidth * 60 div 100;
+  if W > Page.SurfaceWidth * 50 div 100 then begin
+    W := Page.SurfaceWidth * 50 div 100;
     H := Img.Bitmap.Height * W div Img.Bitmap.Width;
   end;
   Img.SetBounds(Page.SurfaceWidth - W, 0, W, H);
@@ -224,19 +224,14 @@ begin
   T.WordWrap := True;
   T.SetBounds(0, 0, Page.SurfaceWidth - W - ScaleX(14), Page.SurfaceHeight);
   T.Caption :=
-    '1. Check the right OpenXR runtime is selected: the one for the app that streams to your ' +
-    'headset. SteamVR Settings > OpenXR shows it as "Current OpenXR Runtime" (the picture is ' +
-    'an example).' + #13#10#13#10 +
-    '2. Same page, Manage OpenXR API Layers: Alpha Views XR must be On (also saved as ' +
-    'SteamVR-Settings.png).' + #13#10#13#10 +
-    '3. Passthrough: if your streamer or PC runtime offers an alpha channel (transparency), ' +
-    'turn it on. If it doesn''t, use its colour-key passthrough instead and pick the same ' +
-    'colour in Alpha Views XR (Ctrl+Alt+C). See README.txt.' + #13#10#13#10 +
-    '4. OpenVR (SteamVR) games only: open Alpha Views XR Injector and click Use OpenComposite, ' +
-    'so they run on your OpenXR runtime and Alpha Views XR works in them. Not needed for ' +
-    'OpenXR games.' + #13#10#13#10 +
-    'The gesture, controller, keyboard and shapes pictures are saved in the install folder ' +
-    '(Gestures.png, Controllers.png, Keyboard.png, Shapes.png) and in the Start menu.' + #13#10#13#10 +
+    '1. The OpenXR runtime must be the one for the app that streams to your headset: ' +
+    'SteamVR Settings > OpenXR, "Current OpenXR Runtime" (the picture is an example).' + #13#10#13#10 +
+    '2. Same page, Manage OpenXR API Layers: Alpha Views XR must be On.' + #13#10#13#10 +
+    '3. Passthrough: turn on your streamer''s alpha channel if it has one. If not, use its ' +
+    'colour-key passthrough and pick the same colour in Alpha Views XR (Ctrl+Alt+C).' + #13#10#13#10 +
+    '4. OpenVR (SteamVR) games only: open Alpha Views XR Injector, click Use OpenComposite. ' +
+    'Not needed for OpenXR games.' + #13#10#13#10 +
+    'Pictures of all the controls: install folder and Start menu. Full guide: README.txt.' + #13#10#13#10 +
     'Alpha Views XR by GmoLargey - https://github.com/GmoLargey/Alpha-Views-XR' + #13#10 +
     'If you want to support me: https://ko-fi.com/virtuallyreal';
 

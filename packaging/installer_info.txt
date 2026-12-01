@@ -6,16 +6,21 @@ See your real hands, steering wheel and flight controls inside PC VR games with
 added depth support, using your headset's passthrough camera.
 
 NEW IN THIS VERSION
-- Hands see-through slider: the "Hands" slider on the edit-mode guide panel
-  (beside the presets) sets how much of your room the hand cutouts show, so
-  your hands can blend with the game. 100% = all room, 0% = no hand cutouts.
-- The window see-through slider now also works with a key colour (green /
-  blue / pink) on streamers with a soft key, such as Steam Link (SteamVR beta
-  + Steam Link beta): set Room View's Key Mode to Key Content, Key Color to
-  the same colour.
-- Steam Link (Quest): partial see-through, in alpha and key colour modes,
-  needs a soft Key Threshold (SteamVR Settings > Steam Link > Room View, e.g.
-  0.30 or lower). At 0.50 windows and hands are all room or all game.
+- Alpha Views XR Injector, for OpenVR (SteamVR) games: loads GmoLargey's
+  custom OpenComposite (OpenComposite-Depth) instead of SteamVR, so OpenVR
+  games run on your OpenXR runtime and Alpha Views XR works in them, with
+  their depth for box windows (Direct3D 11). Desktop icon and/or Start menu
+  (you choose in setup). Pick your OpenXR runtime in it, go back to your
+  default or SteamVR in one click, and update OpenComposite-Depth from a
+  newer release zip. Not needed for OpenXR games.
+- Calibrate depth: if boxes cut the game out at the wrong distance, the
+  button on the guide panel walks you through it. Put a flat window on the
+  face of your real wheel or yoke, then slide a 7 cm box until the game's
+  wheel inside it turns to passthrough. Saved for each game.
+- Pointing at a box's keep button now says what a tap does: KEEP GAME or
+  REMOVE GAME.
+- From 1.6.3: hands see-through slider; window see-through with a soft key
+  colour (Steam Link).
 - From 1.6.1: alpha passthrough on SteamVR when it's offered (Steam Frame).
 - From 1.6.0: camera mode (SteamVR headset cameras: Index, Vive Pro, Reverb G2
   with Oasis, ...): cutouts show the headset camera's picture.
@@ -31,8 +36,8 @@ BEFORE YOU START
   (transparency), turn it on. If not, use its colour-key passthrough and pick
   the same colour here (Ctrl+Alt+C).
 - Games must run in OpenXR mode with Direct3D 11 or Vulkan (Direct3D 12 is
-  experimental, Ctrl+Alt+D, see README). SteamVR-only games don't work, because SteamVR
-  removes the transparency.
+  experimental, Ctrl+Alt+D, see README). OpenVR (SteamVR) games: use Alpha
+  Views XR Injector (Start menu or desktop).
 - No eye tracking? Touch the handles directly with your hand or controller.
 
 AFTER INSTALLING
