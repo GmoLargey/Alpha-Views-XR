@@ -55,8 +55,10 @@ the keyboard.
 - Windows 10/11, 64-bit, and a headset with passthrough that streams PC VR; or Linux x86-64
   (glibc 2.35+) with an OpenXR runtime that offers alpha-blended passthrough.
 - A game that runs in **OpenXR** mode with **Direct3D 11** or **Vulkan** (Direct3D 12
-  experimental; Linux: Vulkan). OpenGL games aren't supported. SteamVR-only (OpenVR) games don't work, because
-  SteamVR removes the transparency.
+  experimental; Linux: Vulkan). OpenGL games aren't supported. SteamVR-only (OpenVR) games
+  need **Alpha Views XR Injector** (installed with it, source in `injector/`), which loads GmoLargey's
+  [OpenComposite-Depth](https://github.com/GmoLargey/OpenComposite-Depth) instead of SteamVR so the game runs on
+  your OpenXR runtime. It isn't needed for OpenXR games, and doesn't add depth to OpenXR games that don't send it.
 - A streamer or runtime with an **alpha channel** option, or with **colour-key passthrough**
   (e.g. Virtual Desktop).
 - Boxes, keep boxes and hands behind objects need the game to send its depth

@@ -1,4 +1,4 @@
-ALPHA VIEWS XR  v1.6.3
+ALPHA VIEWS XR  v1.7.0
 by GmoLargey  -  https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software under the GNU GPL version 3 (see LICENCE at the end).
@@ -30,7 +30,7 @@ You need:
     32-bit). Some VR mods block other OpenXR layers (e.g. the Dead Space VR
     mod); those can't work.
     (Direct3D 12: experimental, see section 9. OpenGL: not supported.
-    SteamVR-only (OpenVR) games don't work: SteamVR removes the transparency.)
+    SteamVR-only (OpenVR) games: use Alpha Views XR Injector, section 12.)
 
 Check these:
   1. The right OpenXR runtime is selected: the one for the app that streams to
@@ -248,11 +248,27 @@ front of a face (inside the box) stay visible. Each window keeps its own choice.
 
 Keep box (the opposite): the box shows your room, but whatever the game draws
 inside it stays, e.g. a character standing in your room. Tap the solid box
-button to switch. Keep boxes have a gold outline in edit mode. Keep the bottom
+button to switch (pointing at it shows what a tap does: KEEP GAME or
+REMOVE GAME). Keep boxes have a gold outline in edit mode. Keep the bottom
 of the box just above the floor, or the game's floor stays too.
 
 Hands behind objects (on by default, Ctrl+Alt+O): a game surface closer than
 your hand covers it, so the in-game wheel rim stays in front of your fingers.
+
+Depth calibration: if boxes cut the game out at the wrong distance (some games,
+e.g. Automobilista 2 through OpenComposite, send depth that reads too near or
+too far), press "Calibrate depth with your wheel" at the bottom of the guide
+panel. Your windows are hidden while you do it, and only the calibration
+window can be moved (grab it, or thumbstick up / down for further / nearer):
+  1. Make sure the cutouts show passthrough (alpha, or your streamer's key
+     colour: a thumbstick press changes it). Put the flat window against the
+     FACE of your real wheel or yoke, then tap the button.
+  2. A 7 cm deep box appears on the same line of sight. Look through it and
+     slide it nearer or further until the game's wheel inside it turns to
+     passthrough, then tap the button.
+The difference is saved for that game (depthscale_<game>.cfg) and applied to
+all its depth. Hold the button to cancel, or (when not calibrating) to put
+the game back to x1.
 
 
 =============================================================================
@@ -341,9 +357,36 @@ the Ctrl+Alt keys: use hands or controllers. Its own README.txt has the details.
 
 
 =============================================================================
+12. OPENVR (STEAMVR) GAMES: ALPHA VIEWS XR INJECTOR
+=============================================================================
+For OpenVR (SteamVR) games only. Alpha Views XR is an OpenXR layer, and
+SteamVR doesn't let it into OpenVR games. Alpha Views XR Injector (desktop
+icon or Start menu, if chosen when installing) loads GmoLargey's custom
+OpenComposite (OpenComposite-Depth) instead of SteamVR for every OpenVR game:
+the game then runs on your OpenXR runtime, Alpha Views XR works in it, and
+Direct3D 11 games get their depth sent for box windows.
+Not needed for OpenXR games (with depth or without), and it doesn't add depth
+to OpenXR games that don't send it.
+  Use OpenComposite   OpenVR games load OpenComposite-Depth
+  Default             back to the OpenVR runtime list you had before
+  Use SteamVR         OpenVR games load SteamVR
+  Lock                stops SteamVR switching the list back when it starts
+  OpenXR runtime      what OpenComposite runs on: your headset's or streamer's
+                      runtime (installed ones are listed, "your default" is
+                      the one you had; Add runtime... picks another .json).
+                      Not SteamVR's: it would load OpenComposite again.
+  Update OpenComposite-Depth...   pick a newer release zip from
+                      https://github.com/GmoLargey/OpenComposite-Depth/releases
+                      ("Back to the installed version" undoes it).
+  OpenComposite settings   opencomposite.ini for every game. A game can have
+                      its own beside its exe or openvr_api.dll.
+Log: %LOCALAPPDATA%\OpenComposite\logs\opencomposite.log
+
+
+=============================================================================
 INSTALL, FILES, UNINSTALL
 =============================================================================
-Install: run AlphaViewsXR-Setup-1.6.3.exe (asks for admin), or for the zip,
+Install: run AlphaViewsXR-Setup-1.7.0.exe (asks for admin), or for the zip,
 extract it somewhere permanent and double-click Install.bat.
 
 Files, in %LOCALAPPDATA%\AlphaViewsXR:
@@ -352,9 +395,13 @@ Files, in %LOCALAPPDATA%\AlphaViewsXR:
   windows_<game>_preset1.cfg (2, 3)   that game's presets
   settings.cfg          hand cutout settings
   key_<runtime>.cfg     cutout colour for each runtime
+  depthscale_<game>.cfg depth calibration for each game (section 7)
+  OpenComposite\        the injector's OpenComposite-Depth (section 12)
+  injector.cfg, openvrpaths.vrpath.original   the injector's settings
 
 Uninstall: Windows Settings > Apps > Alpha Views XR, or Uninstall.bat for the
-zip. Saved windows are kept; delete %LOCALAPPDATA%\AlphaViewsXR to remove them.
+zip. If OpenVR games use OpenComposite, uninstalling puts back what they used
+before. Saved windows are kept; delete %LOCALAPPDATA%\AlphaViewsXR to remove them.
 
 
 =============================================================================

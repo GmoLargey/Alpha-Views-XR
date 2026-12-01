@@ -8,3 +8,4 @@ packaging/gestures/*
 packaging/gestures_preview.png
 *.user
 .vs/
+injector/*.exe

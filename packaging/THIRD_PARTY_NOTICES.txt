@@ -376,3 +376,13 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 =============================================================================
+5. OpenComposite-Depth (OpenComposite\vrclient_x64.dll, vrclient.dll; used by
+   Alpha Views XR Injector for OpenVR games)
+   https://github.com/GmoLargey/OpenComposite-Depth, a fork of OpenComposite
+   https://gitlab.com/znixian/OpenOVR. GNU GPL version 3 (LICENSE.txt), like
+   Alpha Views XR. It includes MinHook (BSD-2-Clause), inih (BSD-3-Clause) and
+   the OpenVR headers (BSD-3-Clause): their licences are in the OpenComposite
+   folder (LICENSE_MINHOOK.txt, LICENSE_INIH.txt, LICENSE_OPENVR.txt), with its
+   README.txt.
+
+=============================================================================

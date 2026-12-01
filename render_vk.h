@@ -880,7 +880,7 @@ static void DrawMaskVk(const std::vector<DrawView>& dviews) {
                         CBBox hb{};
                         hb.rectC = { (float)r.offset.x, (float)r.offset.y, (float)r.extent.width, (float)r.extent.height };
                         hb.rectD = { (float)vd.rect.offset.x, (float)vd.rect.offset.y, (float)vd.rect.extent.width, (float)vd.rect.extent.height };
-                        hb.depthMap = { vd.minDepth, 1.0f / range, inv(vd.nearZ), inv(vd.farZ) };
+                        hb.depthMap = { vd.minDepth, 1.0f / range, inv(vd.nearZ) / DepthScale(), inv(vd.farZ) / DepthScale() };
                         hb.info = { 1, 0, 0, 0 };
                         offB = pushUbo(&hb, sizeof hb);
                         prog = VP_SPHERE_D;

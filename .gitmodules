@@ -1,0 +1,4 @@
+[submodule "opencomposite"]
+	path = opencomposite
+	url = https://github.com/GmoLargey/OpenComposite-Depth.git
+	branch = alpha-views

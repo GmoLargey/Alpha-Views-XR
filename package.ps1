@@ -46,6 +46,17 @@ if ((Get-Item "$b32\Release\XR_APILAYER_GMO_alpha_views_xr.dll").VersionInfo.Pro
 if (-not (Test-Path "$test\build-static\CMakeCache.txt")) { cmake -S $test -B (Join-Path $test 'build-static') -A x64; if ($LASTEXITCODE) { throw 'test scene configure failed' } }
 cmake --build (Join-Path $test 'build-static') --config Release --target AlphaPassthroughTest
 if ($LASTEXITCODE) { throw 'test scene build failed' }
+# Alpha Views XR Injector (OpenVR games) and the OpenComposite-Depth it loads. OpenComposite's source:
+# opencomposite\ (git submodule), else $env:AVXR_OPENCOMPOSITE, else ..\WXR remixed OC\src.
+& "$root\injector\build.bat"
+if ($LASTEXITCODE) { throw 'injector build failed' }
+$oc = if (Test-Path "$root\opencomposite\CMakeLists.txt") { "$root\opencomposite" } elseif ($env:AVXR_OPENCOMPOSITE) { $env:AVXR_OPENCOMPOSITE } else { Join-Path (Split-Path $root) 'WXR remixed OC\src' }
+if (-not (Test-Path "$oc\CMakeLists.txt")) { throw "OpenComposite source not found ($oc)" }
+foreach ($b in @(@('64bit', 'x64'), @('32bit', 'Win32'))) {
+    if (-not (Test-Path "$oc\build\$($b[0])\CMakeCache.txt")) { cmake -S $oc -B "$oc\build\$($b[0])" -A $b[1]; if ($LASTEXITCODE) { throw "OpenComposite $($b[0]) configure failed" } }
+    cmake --build "$oc\build\$($b[0])" --config Release
+    if ($LASTEXITCODE) { throw "OpenComposite $($b[0]) build failed" }
+}
 
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
@@ -60,6 +71,9 @@ if ((Get-Item "$stage\openvr_api.dll").Length -eq (Get-Item "$stage\x86\openvr_a
 Copy-Item "$test\build-static\Release\AlphaPassthroughTest.exe" "$stage\AlphaViewsXRTest.exe"
 Copy-Item "$root\packaging\README.txt" $stage
 Copy-Item "$root\packaging\LICENSE.txt", "$root\packaging\THIRD_PARTY_NOTICES.txt" $stage
+Copy-Item "$root\injector\AlphaViewsXRInjector.exe" $stage
+New-Item -ItemType Directory -Force "$stage\OpenComposite" | Out-Null
+Copy-Item "$oc\build\64bit\bin\Release\vrclient_x64.dll", "$oc\build\32bit\bin\Release\vrclient.dll", "$root\packaging\opencomposite\*" "$stage\OpenComposite"
 
 # Zip: stage + install scripts
 $zipDir = Join-Path $dist "AlphaViewsXR-$ver"
@@ -95,6 +109,10 @@ Copy-Item "$root\linux\embed_bmps.cmake", "$root\linux\sal.h", "$root\linux\expo
 Copy-Item "$root\tests\xr_harness.cpp", "$root\tests\run_harness.ps1", "$root\tests\run_harness.sh", "$root\tests\harness_windows.cfg" "$src\tests"
 Copy-Item "$root\packaging\linux\install.sh", "$root\packaging\linux\uninstall.sh", "$root\packaging\linux\README.txt" "$src\packaging\linux"
 Copy-Item "$root\packaging\package.sh" "$src\packaging"
+# Injector source, and the OpenComposite files packaged beside it (OpenComposite's own source: see its README.txt).
+New-Item -ItemType Directory -Force "$src\injector", "$src\packaging\opencomposite" | Out-Null
+Copy-Item "$root\injector\AlphaViewsXRInjector.cs", "$root\injector\build.bat", "$root\injector\make_icon.ps1", "$root\injector\injector.ico" "$src\injector"
+Copy-Item "$root\packaging\opencomposite\*" "$src\packaging\opencomposite"
 # The guide panel pictures (made by gen_gestures.ps1, which needs Windows), so Linux can build too.
 Copy-Item "$root\packaging\gestures\*_120.bmp" "$src\packaging\gestures"
 Copy-Item "$root\packaging\source\README.md" "$src\README.md"

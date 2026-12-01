@@ -1,0 +1,663 @@
+// Alpha Views XR Injector.
+// SPDX-License-Identifier: GPL-3.0-only - Copyright (C) 2026 GmoLargey
+//
+// For OpenVR (SteamVR) games only. Points the OpenVR runtime (%LOCALAPPDATA%\openvr\openvrpaths.vrpath)
+// at GmoLargey's OpenComposite-Depth, which runs OpenVR games on the OpenXR runtime, so Alpha Views XR
+// (an OpenXR layer) works in them too. Also picks the OpenXR runtime OpenComposite runs on.
+//
+// OpenComposite lives in %LOCALAPPDATA%\AlphaViewsXR\OpenComposite\bin (vrclient_x64.dll, vrclient.dll),
+// first copied from the version installed with Alpha Views XR (<install>\OpenComposite), and replaceable
+// from a newer OpenComposite-Depth zip.
+//
+// Build with build.bat (the .NET Framework compiler that comes with Windows).
+// "--uninstall" (run by the uninstaller): if games use OpenComposite, puts back what they used before.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+class AlphaViewsXRInjector : Form
+{
+	const string ReleasesUrl = "https://github.com/GmoLargey/OpenComposite-Depth/releases";
+
+	readonly string bundledDir;   // <install>\OpenComposite: the version that came with Alpha Views XR
+	readonly string dataDir;      // %LOCALAPPDATA%\AlphaViewsXR
+	readonly string ocRuntime;    // folder that holds bin\vrclient_x64.dll
+	readonly string ocBin;
+	readonly string vrpathFile;
+	readonly string backupFile;   // openvrpaths.vrpath as it was before the injector first changed it
+	readonly string cfgFile;      // remembered: your default OpenXR runtime, runtimes you added
+	readonly string sourceFile;   // where the OpenComposite in ocBin came from
+
+	readonly Label statusLabel = new Label();
+	readonly Label detailLabel = new Label();
+	readonly Label ocLabel = new Label();
+	readonly Label openxrLabel = new Label();
+	readonly Button ocButton = new Button();
+	readonly Button defaultButton = new Button();
+	readonly Button steamButton = new Button();
+	readonly CheckBox lockBox = new CheckBox();
+	readonly ComboBox xrBox = new ComboBox();
+	readonly List<string> xrPaths = new List<string>();
+	bool updatingLock;
+
+	AlphaViewsXRInjector()
+	{
+		bundledDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'), "OpenComposite");
+		dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AlphaViewsXR");
+		ocRuntime = Path.Combine(dataDir, "OpenComposite");
+		ocBin = Path.Combine(ocRuntime, "bin");
+		vrpathFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "openvr", "openvrpaths.vrpath");
+		backupFile = Path.Combine(dataDir, "openvrpaths.vrpath.original");
+		cfgFile = Path.Combine(dataDir, "injector.cfg");
+		sourceFile = Path.Combine(ocBin, "source.txt");
+
+		Text = "Alpha Views XR Injector";
+		Font = new Font("Segoe UI", 10f);
+		FormBorderStyle = FormBorderStyle.FixedSingle;
+		MaximizeBox = false;
+		StartPosition = FormStartPosition.CenterScreen;
+		ClientSize = new Size(560, 640);
+		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+		Label about = new Label {
+			Text = "For OpenVR (SteamVR) games only. It loads GmoLargey's custom OpenComposite (OpenComposite-Depth) "
+				+ "in place of SteamVR, so the game runs on your OpenXR runtime and Alpha Views XR works in games that "
+				+ "don't use OpenXR, with their depth for box windows.\r\n"
+				+ "Not needed for OpenXR games (with depth or without), and it doesn't add depth to OpenXR games that "
+				+ "don't send it.",
+			BackColor = Color.FromArgb(232, 240, 250), Padding = new Padding(8)
+		};
+		about.SetBounds(12, 12, 536, 104);
+
+		statusLabel.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
+		statusLabel.SetBounds(16, 124, 528, 34);
+		detailLabel.SetBounds(16, 158, 528, 40);
+		detailLabel.ForeColor = Color.DimGray;
+
+		ocButton.Text = "Use OpenComposite";
+		ocButton.SetBounds(16, 202, 172, 48);
+		ocButton.Click += delegate { UseOpenComposite(); };
+		defaultButton.Text = "Default";
+		defaultButton.SetBounds(194, 202, 172, 48);
+		defaultButton.Click += delegate { RestoreDefault(true); };
+		steamButton.Text = "Use SteamVR";
+		steamButton.SetBounds(372, 202, 172, 48);
+		steamButton.Click += delegate { Switch(SteamVRPath()); };
+		ToolTip tips = new ToolTip();
+		tips.SetToolTip(defaultButton, "Put back the OpenVR runtime list you had before using the injector");
+
+		lockBox.Text = "Lock the file so SteamVR can't switch it back";
+		lockBox.SetBounds(16, 256, 528, 26);
+		lockBox.CheckedChanged += delegate { if (!updatingLock) SetLocked(lockBox.Checked); };
+
+		Label xrTitle = new Label { Text = "OpenXR runtime (what OpenComposite runs on):" };
+		xrTitle.SetBounds(16, 292, 528, 22);
+		xrBox.DropDownStyle = ComboBoxStyle.DropDownList;
+		xrBox.SetBounds(16, 316, 528, 28);
+		Button xrSet = new Button { Text = "Set" };
+		xrSet.SetBounds(16, 350, 172, 32);
+		xrSet.Click += delegate { SetOpenXR(); };
+		Button xrAdd = new Button { Text = "Add runtime..." };
+		xrAdd.SetBounds(194, 350, 172, 32);
+		xrAdd.Click += delegate { AddRuntime(); };
+		tips.SetToolTip(xrAdd, "Add an OpenXR runtime that isn't listed: pick its .json file");
+		openxrLabel.SetBounds(16, 388, 528, 64);
+		openxrLabel.ForeColor = Color.DarkRed;
+
+		Label ocTitle = new Label { Text = "OpenComposite-Depth:" };
+		ocTitle.SetBounds(16, 456, 528, 22);
+		ocLabel.SetBounds(16, 478, 528, 40);
+		ocLabel.ForeColor = Color.DimGray;
+		Button update = new Button { Text = "Update OpenComposite-Depth..." };
+		update.SetBounds(16, 522, 260, 34);
+		update.Click += delegate { UpdateFromZip(); };
+		tips.SetToolTip(update, "Pick a newer OpenComposite-Depth release zip");
+		LinkLabel releases = new LinkLabel { Text = "Get new versions" };
+		releases.SetBounds(284, 529, 260, 24);
+		releases.LinkClicked += delegate { Process.Start(ReleasesUrl); };
+
+		Button settings = new Button { Text = "OpenComposite settings" };
+		settings.SetBounds(16, 562, 260, 32);
+		settings.Click += delegate { EditSettings(); };
+		Button log = new Button { Text = "Open OpenComposite log" };
+		log.SetBounds(284, 562, 260, 32);
+		log.Click += delegate { OpenLog(); };
+		Button folder = new Button { Text = "Open OpenComposite folder" };
+		folder.SetBounds(16, 600, 260, 32);
+		folder.Click += delegate { Directory.CreateDirectory(ocBin); Process.Start("explorer.exe", "\"" + ocBin + "\""); };
+		Button bundled = new Button { Text = "Back to the installed version" };
+		bundled.SetBounds(284, 600, 260, 32);
+		bundled.Click += delegate { if (CopyBundled(true)) MessageBox.Show(this, "OpenComposite is back to the version installed with Alpha Views XR.", Text); Refresh2(); };
+
+		Controls.AddRange(new Control[] { about, statusLabel, detailLabel, ocButton, defaultButton, steamButton, lockBox, xrTitle, xrBox, xrSet, xrAdd,
+			openxrLabel, ocTitle, ocLabel, update, releases, settings, log, folder, bundled });
+
+		Directory.CreateDirectory(dataDir);
+		// Remember the OpenXR runtime you started with, as "your default".
+		if (Cfg("openxr_default") == null && ActiveOpenXR() != null)
+			SetCfg("openxr_default", ActiveOpenXR());
+		CopyBundled(false);
+
+		// SteamVR may rewrite the file while we're in the background, so recheck on focus
+		Activated += delegate { Refresh2(); };
+		Refresh2();
+	}
+
+	// ---- remembered settings (key=value lines; "openxr_added" can repeat) ----
+
+	List<KeyValuePair<string, string>> LoadCfg()
+	{
+		List<KeyValuePair<string, string>> l = new List<KeyValuePair<string, string>>();
+		if (File.Exists(cfgFile))
+			foreach (string line in File.ReadAllLines(cfgFile)) {
+				int eq = line.IndexOf('=');
+				if (eq > 0)
+					l.Add(new KeyValuePair<string, string>(line.Substring(0, eq), line.Substring(eq + 1)));
+			}
+		return l;
+	}
+
+	void SaveCfg(List<KeyValuePair<string, string>> l)
+	{
+		Directory.CreateDirectory(dataDir);
+		File.WriteAllLines(cfgFile, l.Select(kv => kv.Key + "=" + kv.Value).ToArray());
+	}
+
+	string Cfg(string key)
+	{
+		foreach (KeyValuePair<string, string> kv in LoadCfg())
+			if (kv.Key == key)
+				return kv.Value;
+		return null;
+	}
+
+	void SetCfg(string key, string value)
+	{
+		List<KeyValuePair<string, string>> l = LoadCfg();
+		l.RemoveAll(kv => kv.Key == key);
+		l.Add(new KeyValuePair<string, string>(key, value));
+		SaveCfg(l);
+	}
+
+	// ---- OpenComposite files ----
+
+	// Copies the installed version into the user folder: when there's none yet, when it was the installed version
+	// and Alpha Views XR has been updated since (force = always, "Back to the installed version").
+	bool CopyBundled(bool force)
+	{
+		string[] names = { "vrclient_x64.dll", "vrclient.dll" };
+		if (!File.Exists(Path.Combine(bundledDir, names[0]))) {
+			if (force)
+				MessageBox.Show(this, "No OpenComposite was installed with Alpha Views XR here:\n" + bundledDir, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			return false;
+		}
+		string mine = Path.Combine(ocBin, names[0]);
+		bool fromBundle = !File.Exists(sourceFile) || File.ReadAllText(sourceFile).StartsWith("installed");
+		if (!force && File.Exists(mine) && !(fromBundle && !SameFile(mine, Path.Combine(bundledDir, names[0]))))
+			return false;
+		try {
+			Directory.CreateDirectory(ocBin);
+			foreach (string n in names)
+				if (File.Exists(Path.Combine(bundledDir, n)))
+					File.Copy(Path.Combine(bundledDir, n), Path.Combine(ocBin, n), true);
+			File.WriteAllText(sourceFile, "installed with Alpha Views XR");
+			return true;
+		} catch (Exception e) {
+			if (force)
+				MessageBox.Show(this, "Couldn't copy OpenComposite (is a game still running?):\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+			return false;
+		}
+	}
+
+	static bool SameFile(string a, string b)
+	{
+		FileInfo fa = new FileInfo(a), fb = new FileInfo(b);
+		return fa.Exists && fb.Exists && fa.Length == fb.Length && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+	}
+
+	// 64 or 32 for a Windows DLL (its PE header's machine), 0 if it isn't one.
+	static int DllBits(byte[] d)
+	{
+		if (d.Length < 0x40 || d[0] != 'M' || d[1] != 'Z')
+			return 0;
+		int pe = BitConverter.ToInt32(d, 0x3C);
+		if (pe < 0 || pe + 6 > d.Length || d[pe] != 'P' || d[pe + 1] != 'E')
+			return 0;
+		int machine = BitConverter.ToUInt16(d, pe + 4);
+		return machine == 0x8664 ? 64 : machine == 0x14c ? 32 : 0;
+	}
+
+	// A release zip has openvr_api.dll (top level, or in x64\ and x86\ folders): whichever of them are
+	// 64 and 32-bit become vrclient_x64.dll and vrclient.dll. The ini you have is kept.
+	void UpdateFromZip()
+	{
+		OpenFileDialog dlg = new OpenFileDialog { Title = "Pick an OpenComposite-Depth release zip", Filter = "Release zip (*.zip)|*.zip" };
+		if (dlg.ShowDialog(this) != DialogResult.OK)
+			return;
+		try {
+			byte[] dll64 = null, dll32 = null;
+			using (ZipArchive zip = ZipFile.OpenRead(dlg.FileName))
+				foreach (ZipArchiveEntry e in zip.Entries) {
+					string n = e.Name.ToLowerInvariant();
+					if (n != "openvr_api.dll" && n != "vrclient_x64.dll" && n != "vrclient.dll")
+						continue;
+					byte[] d;
+					using (Stream s = e.Open())
+					using (MemoryStream m = new MemoryStream()) { s.CopyTo(m); d = m.ToArray(); }
+					int bits = DllBits(d);
+					if (bits == 64 && dll64 == null) dll64 = d;
+					if (bits == 32 && dll32 == null) dll32 = d;
+				}
+			if (dll64 == null && dll32 == null) {
+				MessageBox.Show(this, "That zip has no openvr_api.dll in it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				return;
+			}
+			Directory.CreateDirectory(ocBin);
+			if (dll64 != null) File.WriteAllBytes(Path.Combine(ocBin, "vrclient_x64.dll"), dll64);
+			if (dll32 != null) File.WriteAllBytes(Path.Combine(ocBin, "vrclient.dll"), dll32);
+			File.WriteAllText(sourceFile, "zip " + Path.GetFileName(dlg.FileName) + " (" + DateTime.Now.ToString("yyyy-MM-dd") + ")");
+			string msg = "Updated from " + Path.GetFileName(dlg.FileName) + ":\n"
+				+ (dll64 != null ? "64-bit games: updated\n" : "64-bit games: not in the zip, kept the one you had\n")
+				+ (dll32 != null ? "32-bit games: updated" : "32-bit games: not in the zip, kept the one you had");
+			MessageBox.Show(this, msg, Text);
+		} catch (Exception e) {
+			MessageBox.Show(this, "Couldn't update OpenComposite (is a game still running?):\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+		}
+		Refresh2();
+	}
+
+	// ---- vrpath file ----
+
+	static readonly JavaScriptSerializer json = new JavaScriptSerializer();
+
+	Dictionary<string, object> LoadVrpath()
+	{
+		if (File.Exists(vrpathFile)) {
+			Dictionary<string, object> d = json.DeserializeObject(File.ReadAllText(vrpathFile)) as Dictionary<string, object>;
+			if (d != null)
+				return d;
+		}
+		Dictionary<string, object> n = new Dictionary<string, object>();
+		n["jsonid"] = "vrpathreg";
+		n["version"] = 1;
+		return n;
+	}
+
+	static List<string> Runtimes(Dictionary<string, object> d)
+	{
+		object o;
+		if (!d.TryGetValue("runtime", out o) || !(o is IEnumerable) || o is string)
+			return new List<string>();
+		return ((IEnumerable)o).Cast<object>().Select(x => Convert.ToString(x)).ToList();
+	}
+
+	static bool SamePath(string a, string b)
+	{
+		if (a == null || b == null)
+			return false;
+		try {
+			return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+		} catch {
+			return false;
+		}
+	}
+
+	static string SteamDir()
+	{
+		string steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
+		return Path.GetFullPath(steam ?? @"C:\Program Files (x86)\Steam");
+	}
+
+	string SteamVRPath()
+	{
+		foreach (string r in Runtimes(LoadVrpath()))
+			if (!SamePath(r, ocRuntime) && r.IndexOf("SteamVR", StringComparison.OrdinalIgnoreCase) >= 0 && File.Exists(Path.Combine(r, "bin", "vrclient_x64.dll")))
+				return r;
+		return Path.Combine(SteamDir(), "steamapps", "common", "SteamVR");
+	}
+
+	void UseOpenComposite()
+	{
+		if (!File.Exists(Path.Combine(ocBin, "vrclient_x64.dll")))
+			CopyBundled(true);
+		Switch(ocRuntime);
+	}
+
+	void Switch(string runtime)
+	{
+		bool toOC = SamePath(runtime, ocRuntime);
+		if (!File.Exists(Path.Combine(runtime, "bin", "vrclient_x64.dll"))) {
+			MessageBox.Show(this, toOC
+				? "OpenComposite isn't there yet. Click \"Update OpenComposite-Depth...\" and pick a release zip."
+				: "SteamVR wasn't found at:\n" + runtime, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			return;
+		}
+		try {
+			Dictionary<string, object> d = LoadVrpath();
+			List<string> runtimes = Runtimes(d);
+			// Keep SteamVR in the list behind OpenComposite, so switching back is only a reorder
+			string steam = toOC ? SteamVRPath() : null;
+			runtimes.RemoveAll(r => SamePath(r, runtime));
+			runtimes.Insert(0, runtime);
+			if (steam != null && !runtimes.Any(r => SamePath(r, steam)) && Directory.Exists(steam))
+				runtimes.Add(steam);
+			d["runtime"] = runtimes.ToArray();
+			WriteVrpath(d);
+		} catch (Exception e) {
+			MessageBox.Show(this, "Couldn't change the OpenVR runtime:\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+		}
+		Refresh2();
+	}
+
+	// Puts back openvrpaths.vrpath as it was before the injector first changed it.
+	bool RestoreDefault(bool ask)
+	{
+		if (!File.Exists(backupFile)) {
+			if (ask)
+				MessageBox.Show(this, "The OpenVR runtime list hasn't been changed by the injector: it's already your default.", Text);
+			return false;
+		}
+		try {
+			bool locked = IsLocked();
+			if (locked)
+				File.SetAttributes(vrpathFile, File.GetAttributes(vrpathFile) & ~FileAttributes.ReadOnly);
+			File.Copy(backupFile, vrpathFile, true);
+			if (locked)
+				File.SetAttributes(vrpathFile, File.GetAttributes(vrpathFile) | FileAttributes.ReadOnly);
+		} catch (Exception e) {
+			if (ask)
+				MessageBox.Show(this, "Couldn't put back the OpenVR runtime list:\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+			return false;
+		}
+		if (ask)
+			Refresh2();
+		return true;
+	}
+
+	void WriteVrpath(Dictionary<string, object> d)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(vrpathFile));
+		Directory.CreateDirectory(dataDir);
+		bool locked = IsLocked();
+		if (File.Exists(vrpathFile)) {
+			if (!File.Exists(backupFile))
+				File.Copy(vrpathFile, backupFile);
+			if (locked)
+				File.SetAttributes(vrpathFile, File.GetAttributes(vrpathFile) & ~FileAttributes.ReadOnly);
+		}
+		StringBuilder sb = new StringBuilder();
+		WriteJson(sb, d, "");
+		sb.Append("\n");
+		File.WriteAllText(vrpathFile, sb.ToString(), new UTF8Encoding(false));
+		if (locked)
+			File.SetAttributes(vrpathFile, File.GetAttributes(vrpathFile) | FileAttributes.ReadOnly);
+	}
+
+	// Tab-indented like the file SteamVR writes
+	static void WriteJson(StringBuilder sb, object v, string indent)
+	{
+		IDictionary<string, object> dict = v as IDictionary<string, object>;
+		if (dict != null) {
+			sb.Append("{\n");
+			int i = 0;
+			foreach (KeyValuePair<string, object> kv in dict.OrderBy(k => k.Key, StringComparer.Ordinal)) {
+				sb.Append(indent + "\t" + json.Serialize(kv.Key) + " : ");
+				WriteJson(sb, kv.Value, indent + "\t");
+				sb.Append(++i < dict.Count ? ",\n" : "\n");
+			}
+			sb.Append(indent + "}");
+			return;
+		}
+		if (v is IEnumerable && !(v is string)) {
+			List<object> items = ((IEnumerable)v).Cast<object>().ToList();
+			sb.Append("\n" + indent + "[\n");
+			for (int i = 0; i < items.Count; i++) {
+				sb.Append(indent + "\t");
+				WriteJson(sb, items[i], indent + "\t");
+				sb.Append(i + 1 < items.Count ? ",\n" : "\n");
+			}
+			sb.Append(indent + "]");
+			return;
+		}
+		sb.Append(json.Serialize(v));
+	}
+
+	bool IsLocked()
+	{
+		return File.Exists(vrpathFile) && (File.GetAttributes(vrpathFile) & FileAttributes.ReadOnly) != 0;
+	}
+
+	void SetLocked(bool locked)
+	{
+		try {
+			if (File.Exists(vrpathFile)) {
+				FileAttributes a = File.GetAttributes(vrpathFile);
+				File.SetAttributes(vrpathFile, locked ? a | FileAttributes.ReadOnly : a & ~FileAttributes.ReadOnly);
+			}
+		} catch (Exception e) {
+			MessageBox.Show(this, e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+		}
+		Refresh2();
+	}
+
+	// ---- status ----
+
+	void Refresh2()
+	{
+		List<string> runtimes = Runtimes(LoadVrpath());
+		string current = runtimes.FirstOrDefault();
+		bool isOC = SamePath(current, ocRuntime);
+
+		if (current == null) {
+			statusLabel.Text = "No OpenVR runtime set";
+			statusLabel.ForeColor = Color.DarkRed;
+		} else if (isOC) {
+			statusLabel.Text = "OpenVR games use: OpenComposite";
+			statusLabel.ForeColor = Color.FromArgb(0, 120, 60);
+		} else if (current.IndexOf("SteamVR", StringComparison.OrdinalIgnoreCase) >= 0) {
+			statusLabel.Text = "OpenVR games use: SteamVR";
+			statusLabel.ForeColor = Color.FromArgb(30, 80, 160);
+		} else {
+			statusLabel.Text = "OpenVR games use: another runtime";
+			statusLabel.ForeColor = Color.DarkOrange;
+		}
+		detailLabel.Text = current ?? vrpathFile;
+		ocButton.Enabled = !isOC;
+		steamButton.Enabled = isOC || current == null || current.IndexOf("SteamVR", StringComparison.OrdinalIgnoreCase) < 0;
+		defaultButton.Enabled = File.Exists(backupFile);
+
+		updatingLock = true;
+		lockBox.Checked = IsLocked();
+		updatingLock = false;
+
+		string xr = ActiveOpenXR(), def = Cfg("openxr_default");
+		if (!xrBox.DroppedDown) {
+			xrPaths.Clear();
+			xrBox.Items.Clear();
+			List<string> found = FoundOpenXR();
+			if (xr != null && !found.Any(p => SamePath(p, xr)))
+				found.Insert(0, xr);
+			foreach (string p in found) {
+				xrPaths.Add(p);
+				string tags = (SamePath(p, xr) ? "active" : "") + (SamePath(p, def) ? (SamePath(p, xr) ? ", " : "") + "your default" : "");
+				xrBox.Items.Add(XrName(p) + (tags.Length > 0 ? "  (" + tags + ")" : ""));
+				if (SamePath(p, xr))
+					xrBox.SelectedIndex = xrBox.Items.Count - 1;
+			}
+		}
+
+		bool xrIsSteam = xr != null && xr.IndexOf("SteamVR", StringComparison.OrdinalIgnoreCase) >= 0;
+		if (isOC && xrIsSteam)
+			openxrLabel.Text = "Won't work: SteamVR's OpenXR runtime finds its OpenVR client through the same file, so it loads "
+				+ "OpenComposite again and games start without VR. Pick your headset's or streamer's runtime above and click Set.";
+		else if (xr == null)
+			openxrLabel.Text = "No OpenXR runtime is active.";
+		else
+			openxrLabel.Text = "";
+
+		string src = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : null;
+		string bits = (File.Exists(Path.Combine(ocBin, "vrclient_x64.dll")) ? "64-bit" : "")
+			+ (File.Exists(Path.Combine(ocBin, "vrclient.dll")) ? (File.Exists(Path.Combine(ocBin, "vrclient_x64.dll")) ? " and 32-bit" : "32-bit") : "");
+		ocLabel.Text = bits.Length == 0 ? "Not there yet: click \"Update OpenComposite-Depth...\" and pick a release zip."
+			: bits + " games, " + (src ?? "version unknown") + "\r\n" + ocBin;
+	}
+
+	static string XrName(string json)
+	{
+		string l = json.ToLowerInvariant();
+		string name = l.Contains("steamvr") ? "SteamVR" : l.Contains("virtualdesktop") ? "Virtual Desktop (VDXR)"
+			: l.Contains("pico") ? "PICO Streaming" : l.Contains("oculus") ? "Meta Quest Link (Oculus)"
+			: l.Contains("mixedreality") ? "Windows Mixed Reality" : l.Contains("varjo") ? "Varjo" : Path.GetFileNameWithoutExtension(json);
+		// Tell apart two runtimes from the same vendor, e.g. two builds in different folders
+		string dir = Path.GetFileName(Path.GetDirectoryName(json));
+		return name + " - " + dir;
+	}
+
+	// OpenXR runtimes on this PC: registered ones, the usual install places, and ones you added.
+	List<string> FoundOpenXR()
+	{
+		List<string> list = new List<string>();
+		Action<string> add = p => { if (p != null && File.Exists(p) && !list.Any(x => SamePath(x, p))) list.Add(p); };
+		try {
+			using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+			using (RegistryKey k = hklm.OpenSubKey(@"SOFTWARE\Khronos\OpenXR\1\AvailableRuntimes")) {
+				if (k != null)
+					foreach (string name in k.GetValueNames())
+						add(name);
+			}
+		} catch {
+		}
+		string pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+		add(Path.Combine(SteamDir(), @"steamapps\common\SteamVR\steamxr_win64.json"));
+		add(Path.Combine(pf, @"Oculus\Support\oculus-runtime\oculus_openxr_64.json"));
+		add(Path.Combine(pf, @"Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json"));
+		add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "MixedRealityRuntime.json"));
+		add(Path.Combine(pf, @"Varjo\varjo-openxr\VarjoOpenXR.json"));
+		foreach (KeyValuePair<string, string> kv in LoadCfg())
+			if (kv.Key == "openxr_added")
+				add(kv.Value);
+		add(Cfg("openxr_default"));
+		return list;
+	}
+
+	void AddRuntime()
+	{
+		OpenFileDialog dlg = new OpenFileDialog { Title = "Pick an OpenXR runtime's .json file", Filter = "OpenXR runtime (*.json)|*.json" };
+		if (dlg.ShowDialog(this) != DialogResult.OK)
+			return;
+		try {
+			Dictionary<string, object> d = json.DeserializeObject(File.ReadAllText(dlg.FileName)) as Dictionary<string, object>;
+			object rt;
+			if (d == null || !d.TryGetValue("runtime", out rt) || !(rt is Dictionary<string, object>) || !((Dictionary<string, object>)rt).ContainsKey("library_path")) {
+				MessageBox.Show(this, "That isn't an OpenXR runtime file (it has no \"runtime\" with a \"library_path\").", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				return;
+			}
+		} catch (Exception e) {
+			MessageBox.Show(this, "Couldn't read that file:\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			return;
+		}
+		List<KeyValuePair<string, string>> l = LoadCfg();
+		if (!l.Any(kv => kv.Key == "openxr_added" && SamePath(kv.Value, dlg.FileName))) {
+			l.Add(new KeyValuePair<string, string>("openxr_added", dlg.FileName));
+			SaveCfg(l);
+		}
+		Refresh2();
+		int i = xrPaths.FindIndex(p => SamePath(p, dlg.FileName));
+		if (i >= 0)
+			xrBox.SelectedIndex = i;
+	}
+
+	void SetOpenXR()
+	{
+		if (xrBox.SelectedIndex < 0)
+			return;
+		string json = xrPaths[xrBox.SelectedIndex];
+		if (SamePath(json, ActiveOpenXR()))
+			return;
+		// HKLM needs admin, so run reg.exe elevated (Windows asks once)
+		ProcessStartInfo psi = new ProcessStartInfo("reg.exe",
+			"add \"HKLM\\SOFTWARE\\Khronos\\OpenXR\\1\" /v ActiveRuntime /t REG_SZ /d \"" + json + "\" /f /reg:64");
+		psi.Verb = "runas";
+		psi.UseShellExecute = true;
+		psi.WindowStyle = ProcessWindowStyle.Hidden;
+		try {
+			using (Process p = Process.Start(psi))
+				p.WaitForExit();
+		} catch (System.ComponentModel.Win32Exception) {
+			return; // admin prompt declined
+		}
+		Refresh2();
+		if (!SamePath(json, ActiveOpenXR()))
+			MessageBox.Show(this, "The OpenXR runtime didn't change.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+	}
+
+	static string ActiveOpenXR()
+	{
+		try {
+			using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+			using (RegistryKey k = hklm.OpenSubKey(@"SOFTWARE\Khronos\OpenXR\1")) {
+				return k == null ? null : k.GetValue("ActiveRuntime") as string;
+			}
+		} catch {
+			return null;
+		}
+	}
+
+	// ---- buttons ----
+
+	void EditSettings()
+	{
+		Directory.CreateDirectory(ocBin);
+		string ini = Path.Combine(ocBin, "opencomposite.ini");
+		if (!File.Exists(ini)) {
+			string template = Path.Combine(bundledDir, "opencomposite.ini");
+			if (File.Exists(template))
+				File.Copy(template, ini);
+			else
+				File.WriteAllText(ini, "; OpenComposite settings for every game\r\n");
+		}
+		Process.Start("notepad.exe", "\"" + ini + "\"");
+	}
+
+	void OpenLog()
+	{
+		string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OpenComposite\logs\opencomposite.log");
+		if (File.Exists(log))
+			Process.Start("notepad.exe", "\"" + log + "\"");
+		else
+			MessageBox.Show(this, "No log yet:\n" + log, Text);
+	}
+
+	// Uninstalling Alpha Views XR: if OpenVR games use OpenComposite, give them back what they had.
+	void Uninstall()
+	{
+		if (!SamePath(Runtimes(LoadVrpath()).FirstOrDefault(), ocRuntime))
+			return;
+		if (!RestoreDefault(false))
+			Switch(SteamVRPath());
+		if (IsLocked())
+			File.SetAttributes(vrpathFile, File.GetAttributes(vrpathFile) & ~FileAttributes.ReadOnly);
+	}
+
+	[STAThread]
+	static void Main(string[] args)
+	{
+		Application.EnableVisualStyles();
+		AlphaViewsXRInjector f = new AlphaViewsXRInjector();
+		if (args.Length > 0 && args[0] == "--uninstall") {
+			try { f.Uninstall(); } catch { }
+			return;
+		}
+		Application.Run(f);
+	}
+}

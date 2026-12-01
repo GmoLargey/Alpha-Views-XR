@@ -319,6 +319,9 @@ struct Window {
     // See-through (1.5.1, as in Alpha Views VR): how much of the room shows through the window in alpha
     // mode, 1 all (as before) .. 0 none. Key colours can't be partly see-through: ignored there.
     float see = 1;
+    // Depth calibration pair (1.7.0): 1 = flat window on the real steering wheel, 2 = box moved until it cuts out
+    // the game's wheel. Made by the guide's Calibrate depth button and never saved.
+    int calib = 0;
 };
 static const char* kBoxModeName[4] = { "whole box", "top and far wall", "far wall and floor", "all but front and floor" };
 static const wchar_t* kBoxModeNameW[4] = { L"whole box", L"top + far wall", L"far wall + floor", L"all but front + floor" };
@@ -707,7 +710,8 @@ enum GrabMode { GRAB_NONE, GRAB_MOVE, GRAB_CORNER, GRAB_RADIUS, GRAB_DEPTH,
                 GRAB_PRESET,     // a guide preset button (corner = preset 0..2): tap loads, hold saves
                 GRAB_FACESBTN,   // box faces button, past the keep button (boxes only): next face mode
                 GRAB_SEE,        // see-through slider knob, left of the window (alpha mode): how much room shows
-                GRAB_HANDSEE };  // the guide's hands see-through slider (1.6.3): how much room the hand cutouts show
+                GRAB_HANDSEE,    // the guide's hands see-through slider (1.6.3): how much room the hand cutouts show
+                GRAB_CALIB };    // the guide's Calibrate depth button (1.7.0): tap starts / applies, hold resets
 
 // What a ray (eye gaze or controller laser) is on: a dot of the selected window, or a window.
 struct GazeTarget { GrabMode mode = GRAB_NONE; int win = -1, corner = -1; };
@@ -867,8 +871,11 @@ static const float kKeyCol[kKeyModes][3] = { { 0, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1
 static const wchar_t* kKeyName[kKeyModes] = { L"alpha", L"green", L"blue", L"pink", L"camera" };
 static bool UseKeyColour();
 static bool CutoutsShown();
-static const int kGuideW = 2300, kGuideH = 1340;
-static const float kGuideHalfW = 0.4100f, kGuideHalfH = 0.2389f;   // same aspect as the image
+static const int kGuideW = 2300, kGuideH = 1440;
+static const float kGuideHalfW = 0.4100f, kGuideHalfH = 0.2567f;   // same aspect as the image
+// Calibrate depth button (1.7.0), at the bottom of the DEPTH column (pixels).
+static const RECT kCalibBtn = { 790, 1352, 1500, 1428 };
+static int g_calibBtnState = 0;              // 0 idle, 1 pointed at, 2 held
 static const int kGuideHeader = 110;                              // title bar height (pixels)
 static const RECT kMoveAllBtn = { 290, 12, 890, 98 };             // "move all windows" button (pixels)
 // Preset buttons 1-3 beside it: tap to load that saved layout, hold to save the current one there.
@@ -907,6 +914,19 @@ static int g_gameDepth = -1;
 static bool g_gameMadeDepth = false;  // game created a depth swapchain this session
 static int g_noDepthFrames = 0;       // frames seen without depth (wait a bit before saying "no")
 static float g_gameNearZ = 0, g_gameFarZ = 0;
+// Depth calibration (1.7.0). Some games send depth with the wrong near plane (Automobilista 2 through
+// OpenComposite reads 1.8x too far), which only scales every distance, so one factor per game fixes it:
+// real distance of the steering wheel / where a box has to be to cut out the game's wheel. Saved per game
+// (depthscale_<game>.cfg). While the calibration pair is out, depth is read unscaled, so the measurement
+// doesn't chase its own result.
+static float g_depthScale = 1.0f;
+static bool g_calibrating = false;
+static int g_calibStep = 0;                  // 1 = mark the real wheel (flat window), 2 = match the game's wheel (box)
+static std::vector<Window> g_calibStash;     // your windows, hidden while calibrating
+static XMFLOAT3 g_calibReal{}, g_calibAxisO{}; // step 1 result: the real wheel's face, and where your head was
+static double g_calibHoldStart = 0;
+static bool g_calibHoldDone = false;
+static float DepthScale() { return g_calibrating ? 1.0f : g_depthScale; }
 static int g_depthRead = -1;         // box shader got the game's depth: -1 not tried, 0 no, 1 yes
 // Start depth detection over (new session: games like UEVR restart their session several times).
 static void ResetDepthStatus() {
@@ -1047,6 +1067,28 @@ static std::string ConfigPath() {
     std::string n = g_appName;
     for (char& c : n) if (!isalnum((unsigned char)c)) c = '_';
     return g_dir + PATH_SEP "windows_" + n + ".cfg";
+}
+// Depth scale for this game (1.7.0, see g_depthScale): depthscale_<game>.cfg, one number.
+static std::string DepthScalePath() {
+    std::string n = g_appName;
+    for (char& c : n) if (!isalnum((unsigned char)c)) c = '_';
+    return g_dir + PATH_SEP "depthscale_" + n + ".cfg";
+}
+static void LoadDepthScale() {
+    g_depthScale = 1.0f;
+    FILE* f = fopen(DepthScalePath().c_str(), "r");
+    if (!f) return;
+    float s = 1;
+    if (fscanf(f, "%f", &s) == 1 && std::isfinite(s) && s >= 0.1f && s <= 10.0f) g_depthScale = s;
+    fclose(f);
+    if (g_depthScale != 1.0f) Log("Depth scale for this game: x%.3f (calibrated)\n", g_depthScale);
+}
+static void SaveDepthScale() {
+    if (g_depthScale == 1.0f) { remove(DepthScalePath().c_str()); return; }
+    FILE* f = fopen(DepthScalePath().c_str(), "w");
+    if (!f) return;
+    fprintf(f, "%.4f\n", g_depthScale);
+    fclose(f);
 }
 // Hands behind game objects (Ctrl+Alt+O): game surfaces closer than your hand cover it.
 static bool g_handOcclude = true;   // on by default
@@ -1224,8 +1266,13 @@ static void LoadWindows() {
 static bool WriteWindows(const std::string& path) {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) return false;
-    fprintf(f, "%d %d\n", (int)g_windows.size(), g_windowsEnabled ? 1 : 0);
-    for (auto& w : g_windows) {
+    // While calibrating depth your windows are put aside (g_calibStash): save those, never the calibration ones.
+    const std::vector<Window>& list = g_calibrating ? g_calibStash : g_windows;
+    int saved = 0;
+    for (auto& w : list) if (!w.calib) ++saved;
+    fprintf(f, "%d %d\n", saved, g_windowsEnabled ? 1 : 0);
+    for (auto& w : list) {
+        if (w.calib) continue;
         fprintf(f, "%f %f %f %f %f %f %f %f %f %f %f %f %f %d %d %d %d %f %d", w.pos.x, w.pos.y, w.pos.z,
             w.rot.x, w.rot.y, w.rot.z, w.rot.w, w.hw, w.hh, w.radius[0], w.radius[1], w.radius[2], w.radius[3],
             0, 0, 0, 0, w.hd, IsShape(w) ? (int)w.pts.size() : 0);
@@ -1691,6 +1738,7 @@ static bool SpawnWindow(XMVECTOR a, XMVECTOR b, XMVECTOR ea, XMVECTOR eb, XMVECT
     XMStoreFloat4(&w.rot, XMQuaternionNormalize(XMQuaternionRotationMatrix(basis)));
     w.hw = std::max(0.03f, (x1 - x0) * 0.5f);
     w.hh = std::max(0.03f, (y1 - y0) * 0.5f);
+    if (g_calibrating) return false;   // depth calibration: only its own window
     if ((int)g_windows.size() >= kMaxWindows) {   // full: never delete one to make room
         g_windowsFullUntil = Now() + 4;
         Log("Window not created: %d windows is the most. Delete one first (thumbs down, hold B / Y, or shrink it).\n", kMaxWindows);
@@ -1763,6 +1811,8 @@ static bool OnGuide(float x, float y) { return fabsf(x) <= kGuideHalfW && fabsf(
 // or GRAB_GUIDE (the rest of the panel). A little margin around each button.
 static GrabMode GuideButtonAt(float x, float y, int* idx) {
     float px = (x / kGuideHalfW + 1) * 0.5f * kGuideW, py = (1 - y / kGuideHalfH) * 0.5f * kGuideH;
+    if (py > kCalibBtn.top - 8 && py < kCalibBtn.bottom + 8 && px > kCalibBtn.left - 8 && px < kCalibBtn.right + 8) return GRAB_CALIB;
+    if (g_calibrating) return GRAB_GUIDE;   // depth calibration: its button is the only one
     if (py < kMoveAllBtn.top - 12 || py > kMoveAllBtn.bottom + 16) return GRAB_GUIDE;
     if (px > kMoveAllBtn.left - 20 && px < kMoveAllBtn.right + 14) return GRAB_ALL;
     if (px > kHandSeeBtn.left - 6 && px < kHandSeeBtn.right + 10) return HandSeeWorks() ? GRAB_HANDSEE : GRAB_GUIDE;
@@ -1804,7 +1854,7 @@ static GazeTarget RayTarget(XMVECTOR o, XMVECTOR d, float maxDeg, float* len) {
     float best = XMConvertToRadians(maxDeg);
     bool onHandle = false;   // a handle of the selected window: drawn over the guide panel, so it wins over it
     XMVECTOR hp = XMVectorZero();
-    if (g_selected >= 0 && g_selected < (int)g_windows.size()) {
+    if (g_selected >= 0 && g_selected < (int)g_windows.size() && !g_windows[g_selected].calib) {   // calibration window: no handles
         const Window& w = g_windows[g_selected];
         auto consider = [&](GrabMode m, int k) {
             XMVECTOR p = TargetPoint(w, m, k);
@@ -1910,7 +1960,7 @@ static const char* GrabName(GrabMode m) {
     case GRAB_KEEPBTN: return "keep-box button"; case GRAB_CIRCLEBTN: return "circle button";
     case GRAB_LOCKBTN: return "lock button"; case GRAB_SNAPBTN: return "snap button"; case GRAB_FACESBTN: return "box faces button"; case GRAB_SEE: return "see-through slider";
     case GRAB_GUIDE: return "guide panel"; case GRAB_ALL: return "all windows"; case GRAB_PRESET: return "preset button";
-    case GRAB_HANDSEE: return "hands see-through slider";
+    case GRAB_HANDSEE: return "hands see-through slider"; case GRAB_CALIB: return "calibrate depth button";
     default: return "none";
     }
 }
@@ -1943,6 +1993,34 @@ static void ToggleKeep(int wi) {
     Log("Window %d is now a %s\n", wi, w.keep ? "keep box (passthrough, but the game's surfaces inside the box stay)"
                                                 : "normal window (the game inside it turns into passthrough)");
     SaveWindows();
+}
+// A short label in dots (5x7 dot letters), centred on c and facing your head (1.7.0: the keep-box
+// button's "Keep game" / "Remove game"). Letters it has: A E G K M O P R V, and space.
+static void DotText(const char* s, XMVECTOR c, float pitch, float r, float g, float b) {
+    static const struct { char ch; uint8_t rows[7]; } kFont[] = {
+        { 'A', { 14, 17, 17, 31, 17, 17, 17 } }, { 'E', { 31, 16, 16, 30, 16, 16, 31 } }, { 'G', { 14, 17, 16, 23, 17, 17, 15 } },
+        { 'K', { 17, 18, 20, 24, 20, 18, 17 } }, { 'M', { 17, 27, 21, 21, 17, 17, 17 } }, { 'O', { 14, 17, 17, 17, 17, 17, 14 } },
+        { 'P', { 30, 17, 17, 30, 16, 16, 16 } }, { 'R', { 30, 17, 17, 30, 20, 18, 17 } }, { 'V', { 17, 17, 17, 17, 17, 10, 4 } },
+    };
+    XMVECTOR n = g_head - c;
+    if (XMVectorGetX(XMVector3Length(n)) < 0.01f) return;
+    n = XMVector3Normalize(n);
+    XMVECTOR right = XMVector3Cross(XMVectorSet(0, 1, 0, 0), n);
+    if (XMVectorGetX(XMVector3Length(right)) < 0.1f) return;
+    right = XMVector3Normalize(right);
+    XMVECTOR up = XMVector3Cross(n, right);
+    const int len = (int)strlen(s);
+    const float x0 = -(len * 6 - 1) * 0.5f * pitch;
+    for (int i = 0; i < len; ++i) {
+        const uint8_t* rows = nullptr;
+        for (auto& f : kFont) if (f.ch == s[i]) rows = f.rows;
+        if (!rows) continue;
+        for (int y = 0; y < 7; ++y) for (int x = 0; x < 5; ++x) {
+            if (!(rows[y] & (16 >> x))) continue;
+            XMFLOAT3 p; XMStoreFloat3(&p, c + right * (x0 + (i * 6 + x) * pitch) + up * ((3 - y) * pitch));
+            g_uiInst.push_back({ p.x, p.y, p.z, pitch * 0.48f, r, g, b, 1 });
+        }
+    }
 }
 
 // Box faces button: the next face mode (which faces of the box are passthrough).
@@ -2029,6 +2107,112 @@ static float HandSeePointX(const HandState& h) {
     if (!h.indirect) return GuideLocal(V(h.pinchPt)).x;
     return g_handSeeGrabX + XMVectorGetX(XMVector3Dot(V(h.pinchPt) - V(h.pinchStartPt), V(g_guideRight))) * 2.0f;
 }
+
+// ---------------------------------------------------------------- depth calibration (1.7.0)
+// Two steps, with your own windows hidden (put aside in g_calibStash) and only the calibration window out:
+// 1. a flat window, put on the face of your real wheel or yoke (you see it through the window);
+// 2. a 7 cm deep box on the same line of sight, slid nearer / further until the game's wheel inside it turns
+//    to passthrough. Real distance / box distance is the game's depth scale.
+// The calibration window can only be moved (grab, or thumbstick nearer / further): EnforceCalib undoes
+// anything else, and its handles and buttons aren't offered.
+static const float kCalibBoxHalfDepth = 0.035f;   // 7 cm deep
+// The calibration window (-1 when missing).
+static int CalibWin() {
+    for (int i = 0; i < (int)g_windows.size(); ++i) if (g_windows[i].calib) return i;
+    return -1;
+}
+// The scale step 2 gives now: real wheel distance / box distance (0 if it can't be worked out).
+static float CalibFactor(float* dReal = nullptr, float* dBox = nullptr) {
+    int b = CalibWin();
+    if (g_calibStep != 2 || b < 0) return 0;
+    float r = Dist(g_head, V(g_calibReal)), x = Dist(g_head, V(g_windows[b].pos));
+    if (dReal) *dReal = r;
+    if (dBox) *dBox = x;
+    return x > 0.05f && r > 0.05f ? r / x : 0;
+}
+// Rotation whose +Z (the window's front) points along n.
+static XMFLOAT4 FacingRot(XMVECTOR n) {
+    n = XMVector3Normalize(n);
+    XMVECTOR right = XMVector3Cross(XMVectorSet(0, 1, 0, 0), n);
+    if (XMVectorGetX(XMVector3Length(right)) < 0.1f) right = XMVectorSet(1, 0, 0, 0);
+    right = XMVector3Normalize(right);
+    XMMATRIX basis(right, XMVector3Cross(n, right), n, XMVectorSet(0, 0, 0, 1));
+    XMFLOAT4 q; XMStoreFloat4(&q, XMQuaternionNormalize(XMQuaternionRotationMatrix(basis)));
+    return q;
+}
+// Keeps the calibration window as made: fixed size, flat (step 1) or a 7 cm plain box (step 2), facing you.
+// The box stays on the line from your head (as it was at step 1) through the real wheel.
+static void EnforceCalib() {
+    int wi = CalibWin();
+    if (wi < 0) return;
+    Window& w = g_windows[wi];
+    const Window d;
+    for (int i = 0; i < 4; ++i) w.radius[i] = d.radius[i];
+    w.pts.clear(); w.keep = false; w.ellipse = false; w.lock = false; w.boxMode = 0; w.see = 1;
+    if (w.calib == 1) {
+        w.hw = 0.08f; w.hh = 0.05f; w.hd = 0;
+        w.rot = FacingRot(g_head - V(w.pos));
+    } else {
+        w.hw = 0.12f; w.hh = 0.08f; w.hd = kCalibBoxHalfDepth;
+        XMVECTOR o = V(g_calibAxisO), dir = XMVector3Normalize(V(g_calibReal) - o);
+        float t = std::clamp(XMVectorGetX(XMVector3Dot(V(w.pos) - o, dir)), 0.1f, 3.0f);
+        XMStoreFloat3(&w.pos, o + dir * t);
+        w.rot = FacingRot(-dir);
+    }
+}
+static void SelectCalib() {
+    g_selected = CalibWin(); g_drawArmed = -1;
+    for (auto& h : g_hand) if (h.mode != GRAB_CALIB) { h.mode = GRAB_NONE; h.win = -1; }
+}
+// Ends calibrating: your windows come back (plus any made meanwhile), the calibration one goes.
+static void EndCalibration() {
+    for (auto& w : g_windows) if (!w.calib) g_calibStash.push_back(w);
+    g_windows = std::move(g_calibStash);
+    g_calibStash.clear();
+    g_calibrating = false; g_calibStep = 0;
+    g_selected = -1; g_drawArmed = -1;
+    for (auto& h : g_hand) if (h.mode != GRAB_CALIB) { h.mode = GRAB_NONE; h.win = -1; }
+}
+// Step 1: hides your windows and puts out a flat window ~50 cm ahead and a little down, facing you.
+static void StartCalibration() {
+    XMVECTOR fwd = XMVectorSet(0, 0, -1, 0), up = XMVectorSet(0, 1, 0, 0);
+    if (!g_endViews.empty()) fwd = XMVector3Rotate(fwd, Q(g_endViews[0].pose.orientation));
+    fwd = XMVectorSetY(fwd, 0);
+    fwd = XMVectorGetX(XMVector3Length(fwd)) < 0.1f ? XMVectorSet(0, 0, -1, 0) : XMVector3Normalize(fwd);
+    g_calibStash = std::move(g_windows);
+    g_windows.clear();
+    Window w;
+    XMStoreFloat3(&w.pos, g_head + fwd * 0.50f - up * 0.20f);
+    w.calib = 1;
+    g_windows.push_back(w);
+    g_calibrating = true; g_calibStep = 1;
+    EnforceCalib();
+    SelectCalib();
+    Log("Depth calibration step 1: put the flat window on the face of your real wheel, then tap the button.\n");
+    SetEdit(true, "depth calibration");
+}
+// Step 2: remembers the real wheel and swaps the flat window for a 7 cm box on the same line of sight.
+static void CalibrationStep2() {
+    int wi = CalibWin();
+    if (wi < 0) { EndCalibration(); return; }
+    g_calibReal = g_windows[wi].pos;
+    XMStoreFloat3(&g_calibAxisO, g_head);
+    Log("Depth calibration step 2: real wheel at %.0f cm. Slide the box until the game's wheel in it turns to passthrough, then tap the button.\n",
+        Dist(g_head, V(g_calibReal)) * 100);
+    g_windows[wi].calib = 2;
+    g_calibStep = 2;
+    EnforceCalib();
+    SelectCalib();
+}
+static void ApplyCalibration() {
+    float r = 0, x = 0, k = CalibFactor(&r, &x);
+    EndCalibration();
+    if (k <= 0) { Log("Depth calibration cancelled (its window is missing).\n"); return; }
+    g_depthScale = std::clamp(k, 0.1f, 10.0f);
+    SaveDepthScale();
+    Log("Depth calibration: real wheel %.0f cm, box %.0f cm: depth scale for this game x%.3f\n", r * 100, x * 100, g_depthScale);
+}
+
 static void BeginGuideGrab(HandState& h, GrabMode gm, bool indirect, bool laser, int idx = -1) {
     for (auto& o : g_hand) if (&o != &h && o.mode == gm) return;   // one hand at a time
     if (gm == GRAB_HANDSEE) {
@@ -2046,6 +2230,12 @@ static void BeginGuideGrab(HandState& h, GrabMode gm, bool indirect, bool laser,
         // Tap: load it. Hold: save the current windows there (UpdateGuideGrab).
         h.mode = gm; h.win = -1; h.corner = idx; h.indirect = indirect; h.laser = laser;
         g_presetHeld = idx; g_presetHoldStart = Now(); g_presetHoldSaved = false;
+        return;
+    }
+    if (gm == GRAB_CALIB) {
+        // Tap: start calibrating, or apply it. Hold: back to x1 (UpdateGuideGrab).
+        h.mode = gm; h.win = -1; h.corner = -1; h.indirect = indirect; h.laser = laser;
+        g_calibHoldStart = Now(); g_calibHoldDone = false;
         return;
     }
     h.mode = gm; h.win = -1; h.corner = -1; h.indirect = indirect;
@@ -2072,6 +2262,14 @@ static void BeginGuideGrab(HandState& h, GrabMode gm, bool indirect, bool laser,
 }
 static void UpdateGuideGrab(HandState& h) {
     if (h.mode == GRAB_HANDSEE) { g_handSee = HandSeeAt(HandSeePointX(h)); return; }
+    if (h.mode == GRAB_CALIB) {
+        if (!g_calibHoldDone && Now() - g_calibHoldStart >= kPresetHoldSave) {
+            g_calibHoldDone = true;
+            if (g_calibrating) { EndCalibration(); Log("Depth calibration cancelled (held the button): depth scale stays x%.3f\n", g_depthScale); }
+            else { g_depthScale = 1.0f; SaveDepthScale(); Log("Depth scale for this game reset to x1 (held Calibrate depth)\n"); }
+        }
+        return;
+    }
     if (h.mode == GRAB_PRESET) {
         if (!g_presetHoldSaved && Now() - g_presetHoldStart >= kPresetHoldSave) {
             g_presetHoldSaved = true;
@@ -2124,6 +2322,11 @@ static void EndGuideGrab(HandState& h) {
         if (!g_presetHoldSaved && h.corner >= 0 && h.corner < 3) LoadPreset(h.corner, "tapped its button");
         g_presetHeld = -1;
     }
+    if (h.mode == GRAB_CALIB && !g_calibHoldDone) {
+        if (g_calibStep == 1) CalibrationStep2();
+        else if (g_calibStep == 2) ApplyCalibration();
+        else StartCalibration();
+    }
     h.mode = GRAB_NONE; h.win = -1; h.corner = -1; h.laser = false;
 }
 
@@ -2163,7 +2366,7 @@ static void BeginGrab(HandState& h) {
     }
     // 1. Direct touch: hand at a dot. Dots exist only on the selected window. Checked before the guide
     // panel: the dots are drawn on top of it, so touching one gets the dot, not the panel behind it.
-    if (g_selected >= 0 && g_selected < (int)g_windows.size()) {
+    if (g_selected >= 0 && g_selected < (int)g_windows.size() && !g_windows[g_selected].calib) {
         int wi = g_selected;
         Window& w = g_windows[wi];
         auto at = [&](GrabMode m, int k, float hit) {
@@ -2193,7 +2396,7 @@ static void BeginGrab(HandState& h) {
     // 1b. Hand (or controller tip) on the guide panel: move it, or its "move all windows" button.
     if (h.mode == GRAB_NONE) { int pi = -1; if (GrabMode gm = GuideTouch(p, &pi); gm != GRAB_NONE) { BeginGuideGrab(h, gm, false, false, pi); return; } }
     // 2. Eyes (or the controller's laser): whatever you're looking or pointing at.
-    if (h.mode == GRAB_NONE && (gt.mode == GRAB_GUIDE || gt.mode == GRAB_ALL || gt.mode == GRAB_PRESET || gt.mode == GRAB_HANDSEE)) { BeginGuideGrab(h, gt.mode, true, useLaser, gt.corner); return; }
+    if (h.mode == GRAB_NONE && (gt.mode == GRAB_GUIDE || gt.mode == GRAB_ALL || gt.mode == GRAB_PRESET || gt.mode == GRAB_HANDSEE || gt.mode == GRAB_CALIB)) { BeginGuideGrab(h, gt.mode, true, useLaser, gt.corner); return; }
     if (h.mode == GRAB_NONE && gt.mode != GRAB_NONE && gt.win >= 0 && gt.win < (int)g_windows.size()) {
         const Window& w = g_windows[gt.win];
         h.mode = gt.mode; h.win = gt.win; h.corner = gt.corner;
@@ -2291,7 +2494,7 @@ static void FinishTrace(HandState& h, Window& w) {
 }
 
 static void UpdateGrab(HandState& h) {
-    if (h.mode == GRAB_GUIDE || h.mode == GRAB_ALL || h.mode == GRAB_PRESET || h.mode == GRAB_HANDSEE) { UpdateGuideGrab(h); return; }
+    if (h.mode == GRAB_GUIDE || h.mode == GRAB_ALL || h.mode == GRAB_PRESET || h.mode == GRAB_HANDSEE || h.mode == GRAB_CALIB) { UpdateGuideGrab(h); return; }
     if (h.win < 0 || h.win >= (int)g_windows.size()) { h.mode = GRAB_NONE; return; }
     Window& w = g_windows[h.win];
     // Laser on the depth dot: no dragging (it's hard to aim along the depth line). The
@@ -2427,7 +2630,7 @@ static void UpdateGrab(HandState& h) {
 }
 
 static void EndGrab(HandState& h, double now) {
-    if (h.mode == GRAB_GUIDE || h.mode == GRAB_ALL || h.mode == GRAB_PRESET || h.mode == GRAB_HANDSEE) { EndGuideGrab(h); return; }
+    if (h.mode == GRAB_GUIDE || h.mode == GRAB_ALL || h.mode == GRAB_PRESET || h.mode == GRAB_HANDSEE || h.mode == GRAB_CALIB) { EndGuideGrab(h); return; }
     if (h.win >= 0 && h.win < (int)g_windows.size()) {
         Window& w = g_windows[h.win];
         bool tap = (now - h.pinchStart) < 0.35 && !h.dragging && Dist(V(h.pinchPt), V(h.pinchStartPt)) < 0.012f;
@@ -2580,6 +2783,9 @@ static void GuideContent(GuideData& g) {
     if (!anyBox) g.depth.push_back({ 2, L"Box windows: none yet" });
     else if (g_depthRead == 1) g.depth.push_back({ 0, L"Box windows: using game depth" });
     else g.depth.push_back({ 1, L"Box windows: solid blocks (no depth)" });
+    if (g_depthScale != 1.0f) {
+        g.depth.push_back({ 0, Fmt(L"Depth scale: x%.2f (calibrated, hold the button to reset)", g_depthScale) });
+    }
 
     // Status.
     g.status.push_back({ 0, Widen("Game: " + g_appName) });
@@ -2637,6 +2843,14 @@ static void PaintIcon(uint32_t* px, int W, int H, int cx, int cy, float rad, con
 }
 
 // Draws the guide into g_guidePixels if anything on it changed.
+// What the guide shows live for the current step.
+static std::wstring CalibReadout() {
+    int w = CalibWin();
+    if (w < 0) return L"";
+    if (g_calibStep == 1) return L"Window distance: " + ShortDist(Dist(g_head, V(g_windows[w].pos)));
+    float r = 0, x = 0, k = CalibFactor(&r, &x);
+    return k > 0 ? Fmt(L"Real wheel %.0f cm,  box %.0f cm  =  depth x%.2f", r * 100, x * 100, k) : std::wstring();
+}
 static void RenderGuide() {
     GuideData g;
     GuideContent(g);
@@ -2646,6 +2860,8 @@ static void RenderGuide() {
     key += Fmt(L"%d %d %d %d %d %d %d%d%d", g_guideBtnState, g_presetHover, g_presetHeld, g_presetStep, g_presetFlash,
                g_presetFlashSaved ? 1 : 0, g_presetHas[0] ? 1 : 0, g_presetHas[1] ? 1 : 0, g_presetHas[2] ? 1 : 0);
     key += Fmt(L" %d %d %d", g_handSeeHover, (int)lroundf(g_handSee * 20), HandSeeWorks() ? 1 : 0);
+    key += Fmt(L" k%d", g_keyMode);
+    key += Fmt(L" %d %d %d %d %.2f ", g_calibStep, g_calibBtnState, g_calibHoldDone ? 1 : 0, g_calibBtnState == 2 ? (int)((Now() - g_calibHoldStart) / kPresetHoldSave * 10) : 0, g_depthScale) + CalibReadout();
     if (key == g_guideText && !g_guidePixels.empty()) return;
     g_guideText = key;
 
@@ -2866,6 +3082,90 @@ static void RenderGuide() {
     notes(L"DEPTH", g.depth, x2, x3 - 40);
     notes(L"STATUS", g.status, x3, xEnd);
 
+    // Depth calibration (1.7.0): the page shows only its steps (drawn over everything above).
+    if (g_calibrating) {
+        fill({ 0, 0, kGuideW, kGuideH }, RGB(22, 25, 31));
+        fill({ 0, 0, kGuideW, kGuideHeader }, RGB(110, 72, 20));
+        text(L"DEPTH CALIBRATION", fTitle, RGB(255, 245, 225), { 40, 0, kGuideW - 40, kGuideHeader }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        text(Fmt(L"Step %d of 2", g_calibStep), fHead, RGB(255, 225, 170), { 1400, 0, kGuideW - 40, kGuideHeader }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        const bool s1 = g_calibStep == 1;
+        const wchar_t* title = s1 ? L"1.  Mark your real wheel" : L"2.  Match the game's wheel";
+        static const wchar_t* const kStep1[] = {
+            L"Your windows are hidden until you finish. Only this one is out.",
+            L"Through the flat window you see your real wheel or flight yoke.",
+            L"Put the window flat against the FACE of the wheel: the rim, on the side nearest you.",
+            L"Grab it to move it. Thumbstick up / down pushes it away / pulls it closer.",
+            L"Its size and shape are fixed. When it sits on the wheel, tap the button below.",
+        };
+        static const wchar_t* const kStep2[] = {
+            L"The game's wheel shows again. A 7 cm deep box sits on the same line of sight.",
+            L"Look through the box. Thumbstick up / down (or grab) slides it away / closer, along that line only.",
+            L"Too near or too far and the game's wheel stays. Only at the game's wheel depth does the box cut it out.",
+            L"Stop where the game's wheel inside the box turns to passthrough, then tap the button below.",
+            L"Sit as you did in step 1: your head is the measuring point.",
+        };
+        int y = kGuideHeader + 40;
+        text(title, fTitle, cHead, { 60, y, kGuideW - 60, y + 70 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        y += 100;
+        if (s1) {   // first: the cutouts must show passthrough, or nothing below can be judged
+            const bool alphaOk = g_alphaSupported || g_forceAlpha;
+            std::wstring now = UseCamera() ? std::wstring(L"Cutouts now: headset camera picture.")
+                             : g_keyMode == 0 ? std::wstring(alphaOk ? L"Cutouts now: alpha (your runtime's own passthrough)." : L"Cutouts now: alpha, but this runtime doesn't expose it.")
+                                              : L"Cutouts now: " + std::wstring(kKeyName[g_keyMode]) + L" key colour.";
+            std::wstring how = alphaOk
+                ? L"Use alpha, as your runtime exposes it. If you stream with a colour key instead, press the thumbstick until it's the colour your streamer masks to passthrough."
+                : L"Alpha isn't exposed here: continue with the colour key. Press the thumbstick until it's the colour your streamer masks to passthrough (as set in it).";
+            RECT box{ 50, y - 10, kGuideW - 50, 0 };
+            RECT r1{ 80, y, kGuideW - 80, kGuideH }, r2{ 80, 0, kGuideW - 80, kGuideH };
+            int h1 = height(now, fAction, r1);
+            r2.top = y + h1 + 10;
+            int h2 = height(how, fHow, r2);
+            box.bottom = r2.top + h2 + 14;
+            shape(box, 20, RGB(40, 52, 70));
+            text(now, fAction, RGB(255, 225, 150), r1, DT_LEFT | DT_WORDBREAK);
+            text(how, fHow, cText, r2, DT_LEFT | DT_WORDBREAK);
+            y = box.bottom + 36;
+        }
+        for (const wchar_t* line : s1 ? kStep1 : kStep2) {
+            RECT r{ 60, y, kGuideW - 60, kGuideH };
+            int h = height(line, fAction, r);
+            text(line, fAction, cText, r, DT_LEFT | DT_WORDBREAK);
+            y += h + 26;
+        }
+        y += 20;
+        fill({ 60, y, kGuideW - 60, y + 2 }, cLine);
+        y += 30;
+        std::wstring live = CalibReadout();
+        if (!live.empty()) text(live, fTitle, RGB(255, 210, 120), { 60, y, kGuideW - 60, y + 70 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        text(L"Hold the button to cancel: your windows come back and the depth scale doesn't change.", fHow, cDim,
+             { 60, kCalibBtn.top - 70, kGuideW - 60, kCalibBtn.top - 16 }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    }
+    // Calibrate depth button (1.7.0). Idle: tap starts calibrating, hold resets the game to x1.
+    // Calibrating: tap goes to the next step / saves, hold cancels.
+    {
+        RECT b = kCalibBtn;
+        const bool held = g_calibBtnState == 2, hover = g_calibBtnState == 1;
+        const float holdT = held ? (float)std::min(1.0, (Now() - g_calibHoldStart) / kPresetHoldSave) : 0;
+        COLORREF bg = g_calibrating ? RGB(120, 80, 20) : RGB(42, 58, 82);
+        if (hover) bg = g_calibrating ? RGB(160, 110, 30) : RGB(64, 92, 130);
+        const COLORREF edge = held || hover ? RGB(170, 215, 255) : g_calibrating ? RGB(255, 190, 90) : RGB(80, 100, 130);
+        shape(b, 30, edge);
+        RECT in{ b.left + 3, b.top + 3, b.right - 3, b.bottom - 3 };
+        shape(in, 26, bg);
+        if (held && holdT > 0.05f) {   // fills while held; full = done
+            RECT p = in; p.right = in.left + (int)((in.right - in.left) * holdT);
+            shape(p, 26, holdT >= 1 ? RGB(30, 150, 90) : RGB(200, 130, 40));
+        }
+        float k = CalibFactor();
+        std::wstring label = held && g_calibHoldDone ? std::wstring(L"Done")
+                           : held ? std::wstring(g_calibrating ? L"Keep holding to cancel" : L"Keep holding to reset depth to x1")
+                           : g_calibStep == 1 ? std::wstring(L"Tap: the window is on the wheel")
+                           : g_calibStep == 2 ? (k > 0 ? Fmt(L"Tap to save depth x%.2f", k) : std::wstring(L"Tap to finish"))
+                           : g_depthScale != 1.0f ? Fmt(L"Calibrate depth (now x%.2f)", g_depthScale)
+                                                  : std::wstring(L"Calibrate depth with your wheel");
+        text(label, fAction, RGB(245, 250, 255), { b.left + 24, b.top, b.right - 20, b.bottom }, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
+
 #ifdef _WIN32
     GdiFlush();
     g_guidePixels.assign((const uint32_t*)bits, (const uint32_t*)bits + kGuideW * kGuideH);
@@ -2873,11 +3173,12 @@ static void RenderGuide() {
     g_guidePixels = cv.px;
 #endif
     for (auto& p : g_guidePixels) p |= 0xFF000000u;
-    for (size_t i = 0; i < _countof(legend); ++i)
+    if (!g_calibrating) for (size_t i = 0; i < _countof(legend); ++i)   // (the calibration page has no legend)
         PaintIcon(g_guidePixels.data(), kGuideW, kGuideH, placed[i].x, placed[i].y, 19.0f, legend[i]);
     {
         static const LegendIcon moveAll = { ICON_MOVE, { 0.95f, 0.97f, 1 }, { 0.1f, 0.35f, 0.7f }, true, 0, L"" };
-        PaintIcon(g_guidePixels.data(), kGuideW, kGuideH, kMoveAllBtn.left + 46, (kMoveAllBtn.top + kMoveAllBtn.bottom) / 2, 28.0f, moveAll);
+        if (!g_calibrating)
+            PaintIcon(g_guidePixels.data(), kGuideW, kGuideH, kMoveAllBtn.left + 46, (kMoveAllBtn.top + kMoveAllBtn.bottom) / 2, 28.0f, moveAll);
     }
     g_guideDirty = true;
     // Dev only: with ALPHA_VIEWS_DUMP set, save the latest guide image as guide_dump.ppm.
@@ -2945,16 +3246,18 @@ static void UpdateGuide(XrSpace space, XMVECTOR head, double dt, double now) {
     }
 
     // Panel buttons: held, pointed at (eyes, laser or a hand on it), or idle.
-    int btn = 0, pHover = -1, pHeld = -1, hs = 0;
+    int btn = 0, pHover = -1, pHeld = -1, hs = 0, cb = 0;
     for (auto& h : g_hand) {
         if (h.mode == GRAB_ALL) btn = 2;
         if (h.mode == GRAB_PRESET) pHeld = h.corner;
         if (h.mode == GRAB_HANDSEE) hs = 2;
+        if (h.mode == GRAB_CALIB) cb = 2;
     }
     auto pointed = [&](GrabMode m, int k) {
         if (m == GRAB_ALL && btn == 0) btn = 1;
         if (m == GRAB_HANDSEE && hs == 0) hs = 1;
         if (m == GRAB_PRESET && pHover < 0) pHover = k;
+        if (m == GRAB_CALIB && cb == 0) cb = 1;
     };
     pointed(g_gazeTarget.mode, g_gazeTarget.corner);
     for (auto& h : g_hand) {
@@ -2968,10 +3271,13 @@ static void UpdateGuide(XrSpace space, XMVECTOR head, double dt, double now) {
     if (g_presetFlash >= 0 && now > g_presetFlashUntil) g_presetFlash = -1;
     int state = btn | (pHover + 1) << 2 | (pHeld + 1) << 4 | step << 6 | (g_presetFlash + 1) << 10 | (g_presetFlashSaved ? 1 << 12 : 0) |
                 hs << 13 | (int)lroundf(g_handSee * 20) << 15 | (HandSeeWorks() ? 1 << 20 : 0);
+    // Calibrate depth button: pointed / held, its hold progress, and calibrating or not
+    int cStep = cb == 2 ? (g_calibHoldDone ? 10 : std::min(9, (int)((now - g_calibHoldStart) / kPresetHoldSave * 10))) : 0;
+    state ^= (cb | cStep << 2 | g_calibStep << 6) << 21;
     static int lastState = -1;
     bool changed = state != lastState;
     lastState = state;
-    g_guideBtnState = btn; g_presetHover = pHover; g_presetHeld = pHeld; g_presetStep = step; g_handSeeHover = hs;
+    g_guideBtnState = btn; g_presetHover = pHover; g_presetHeld = pHeld; g_presetStep = step; g_handSeeHover = hs; g_calibBtnState = cb;
     if (changed || now >= g_guideNextText) { g_guideNextText = now + 0.25; RenderGuide(); }
 }
 
@@ -2980,6 +3286,8 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
     double dt = g_lastUpdate > 0 ? std::min(0.1, now - g_lastUpdate) : 0;
     g_lastUpdate = now;
     g_head = head;
+    // Depth calibration ends if its window was deleted, or you left edit mode.
+    if (g_calibrating && (CalibWin() < 0 || !g_edit)) { EndCalibration(); Log("Depth calibration cancelled.\n"); }
     g_maskInst.clear(); g_uiInst.clear(); g_winTris.clear();
 
     // Camera mode: where SteamVR's standing space is in the game's world this frame.
@@ -3306,9 +3614,15 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
             if (sx != 0 && !locked) h.turn -= sx * 1.5f * float(dt);
         }
         // Thumbstick up / down: selected window deeper / shallower.
-        else if (h.mode != GRAB_GUIDE && h.mode != GRAB_ALL && h.mode != GRAB_PRESET && h.mode != GRAB_HANDSEE && fabsf(h.stickY) > 0.3f && g_selected >= 0 && g_selected < (int)g_windows.size()) {
+        else if (h.mode != GRAB_GUIDE && h.mode != GRAB_ALL && h.mode != GRAB_PRESET && h.mode != GRAB_HANDSEE && h.mode != GRAB_CALIB && fabsf(h.stickY) > 0.3f && g_selected >= 0 && g_selected < (int)g_windows.size()) {
             Window& w = g_windows[g_selected];
             float s = (fabsf(h.stickY) - 0.3f) / 0.7f * (h.stickY > 0 ? 1.0f : -1.0f);
+            if (w.calib) {   // depth calibration: up pushes the window away from you, down pulls it closer (20 cm/s)
+                XMVECTOR to = V(w.pos) - g_head;
+                float dist = XMVectorGetX(XMVector3Length(to));
+                if (dist > 0.01f) XMStoreFloat3(&w.pos, g_head + to * (std::clamp(dist + s * 0.2f * float(dt), 0.1f, 3.0f) / dist));
+                continue;
+            }
             // Up to 30 cm/s total depth, faster as the box gets bigger (so a deep box doesn't take ages).
             float rate = std::max(0.15f, w.hd * 0.8f);
             w.hd = std::clamp(w.hd + s * rate * float(dt), 0.0f, kMaxHalfDepth);
@@ -3425,6 +3739,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
         g_praySince = -1; g_prayLatched = false;
     }
 
+    EnforceCalib();   // after this frame's grabs: the calibration window only moves
     // --- window cutout triangles
     static std::vector<XMFLOAT2> per; // reused each frame
     g_boxDraws.clear();
@@ -3543,7 +3858,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     }
                 }
             }
-            if (!selected) continue;
+            if (!selected || w.calib) continue;
             // Handles: discs with a symbol for what they do. Move, corner and rounding handles lie in the
             // window's plane (their arrows point along it); the buttons above the window and the depth and
             // keep-box handles always face you (zero axes = face the eye), so they read from any angle.
@@ -3634,6 +3949,11 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 static const float gOn[3] = { 0.1f, 0.68f, 0.22f }, gOff[3] = { 0.16f, 0.55f, 0.26f };
                 float b = w.keep ? 0.95f : (hover ? 0.62f : 0.42f);
                 icon(at, kButtonR * (hover || w.keep ? 1.25f : 1.0f), ICON_KEEP, b, b, b, face, face, w.keep ? gOn : gOff);
+                if (hover) {   // pointed at (laser, eyes or a hand): what a tap does, above the button
+                    const float pitch = 0.0022f * FarScale(at);
+                    DotText(w.keep ? "REMOVE GAME" : "KEEP GAME", at + XMVectorSet(0, kButtonR * 1.25f + pitch * 3.5f + 0.008f, 0, 0) * FarScale(at),
+                            pitch, 1.0f, 0.92f, 0.45f);
+                }
             }
             if (w.hd > 0) {
                 // box faces button (boxes only): its colour says the face mode, each press the next
@@ -3919,7 +4239,7 @@ static bool FillBoxCB(const DrawView& pv, XMMATRIX cam, bool haveDepth, const XM
     bb.tanLRDU = { tanf(pv.fov.angleLeft), tanf(pv.fov.angleRight), tanf(pv.fov.angleDown), tanf(pv.fov.angleUp) };
     auto inv = [](float z) { return (std::isfinite(z) && z > 0) ? 1.0f / z : 0.0f; };
     float range = vd.maxDepth - vd.minDepth;
-    bb.depthMap = { vd.minDepth, fabsf(range) > 1e-6f ? 1.0f / range : 0.0f, inv(vd.nearZ), inv(vd.farZ) };
+    bb.depthMap = { vd.minDepth, fabsf(range) > 1e-6f ? 1.0f / range : 0.0f, inv(vd.nearZ) / DepthScale(), inv(vd.farZ) / DepthScale() };
     bb.col = col;
     if (fabsf(range) <= 1e-6f) haveDepth = false;
     bool anyFaces = false, anyPartial = false;
@@ -4277,7 +4597,7 @@ static void DrawMaskD3D(const std::vector<DrawView>& dviews) {
                     CBBox hb{};
                     hb.rectC = { (float)r.offset.x, (float)r.offset.y, (float)r.extent.width, (float)r.extent.height };
                     hb.rectD = { (float)vd.rect.offset.x, (float)vd.rect.offset.y, (float)vd.rect.extent.width, (float)vd.rect.extent.height };
-                    hb.depthMap = { vd.minDepth, 1.0f / range, inv(vd.nearZ), inv(vd.farZ) };
+                    hb.depthMap = { vd.minDepth, 1.0f / range, inv(vd.nearZ) / DepthScale(), inv(vd.farZ) / DepthScale() };
                     hb.info = { 1, 0, 0, 0 };
                     g_ctx->UpdateSubresource(g_cbBox, 0, nullptr, &hb, 0, 0);
                     g_ctx->PSSetConstantBuffers(1, 1, &g_cbBox);
@@ -5365,6 +5685,7 @@ static XrResult XRAPI_CALL Layer_xrCreateApiLayerInstance(const XrInstanceCreate
     LoadKeyMode();
     Log("Alpha Views XR " LAYER_VERSION " loaded. Game: %s  Runtime: %s\n", g_appName.c_str(), ip.runtimeName);
     LoadWindows();
+    LoadDepthScale();
     return r;
 }
 

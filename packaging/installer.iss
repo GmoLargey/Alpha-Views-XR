@@ -34,6 +34,11 @@ LicenseFile=LICENSE.txt
 InfoBeforeFile=installer_info.txt
 WizardSizePercent=150
 
+[Tasks]
+; Alpha Views XR Injector (1.7.0): OpenVR (SteamVR) games through OpenComposite-Depth. Easy to find either way.
+Name: "injectordesktop"; Description: "Desktop icon"; GroupDescription: "Alpha Views XR Injector (for OpenVR / SteamVR games):"
+Name: "injectorstart"; Description: "Start menu entry"; GroupDescription: "Alpha Views XR Injector (for OpenVR / SteamVR games):"
+
 [Files]
 ; Gesture pictures for the "How to use" page (not installed).
 Source: "gestures\*.bmp"; Flags: dontcopy
@@ -53,6 +58,9 @@ Source: "gestures\Controllers.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "gestures\Keyboard.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "gestures\Shapes.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "SteamVR-Settings.png"; DestDir: "{app}"; Flags: ignoreversion
+; Alpha Views XR Injector and the OpenComposite-Depth it starts with (copied per user on first use).
+Source: "{#Stage}\AlphaViewsXRInjector.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\OpenComposite\*"; DestDir: "{app}\OpenComposite"; Flags: ignoreversion
 
 [Registry]
 ; Implicit OpenXR API layer registration (64-bit view). Removed on uninstall.
@@ -63,6 +71,8 @@ Root: HKLM32; Subkey: "SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit"; ValueType:
     ValueName: "{app}\x86\XR_APILAYER_GMO_alpha_views_xr.json"; ValueData: 0; Flags: uninsdeletevalue
 
 [Icons]
+Name: "{group}\Alpha Views XR Injector"; Filename: "{app}\AlphaViewsXRInjector.exe"; Comment: "OpenVR (SteamVR) games: load OpenComposite-Depth so Alpha Views XR works in them"; Tasks: injectorstart
+Name: "{autodesktop}\Alpha Views XR Injector"; Filename: "{app}\AlphaViewsXRInjector.exe"; Comment: "OpenVR (SteamVR) games: load OpenComposite-Depth so Alpha Views XR works in them"; Tasks: injectordesktop
 Name: "{group}\Alpha Views XR test scene"; Filename: "{app}\AlphaViewsXRTest.exe"
 Name: "{group}\Alpha Views XR README"; Filename: "{app}\README.txt"
 Name: "{group}\Alpha Views XR licence"; Filename: "{app}\LICENSE.txt"
@@ -72,6 +82,11 @@ Name: "{group}\Alpha Views XR controllers"; Filename: "{app}\Controllers.png"
 Name: "{group}\Alpha Views XR keyboard shortcuts"; Filename: "{app}\Keyboard.png"
 Name: "{group}\Alpha Views XR shapes and boxes"; Filename: "{app}\Shapes.png"
 Name: "{group}\Uninstall Alpha Views XR"; Filename: "{uninstallexe}"
+
+[UninstallRun]
+; If OpenVR games use the injector's OpenComposite, give them back what they used before (it lives in
+; %LOCALAPPDATA%, so it would otherwise outlive the uninstall).
+Filename: "{app}\AlphaViewsXRInjector.exe"; Parameters: "--uninstall"; RunOnceId: "InjectorRestore"; Flags: runhidden waituntilterminated
 
 [Code]
 // "How to use" pages (hands, controllers, keyboard): a picture of each input beside what it does.
@@ -217,6 +232,9 @@ begin
     '3. Passthrough: if your streamer or PC runtime offers an alpha channel (transparency), ' +
     'turn it on. If it doesn''t, use its colour-key passthrough instead and pick the same ' +
     'colour in Alpha Views XR (Ctrl+Alt+C). See README.txt.' + #13#10#13#10 +
+    '4. OpenVR (SteamVR) games only: open Alpha Views XR Injector and click Use OpenComposite, ' +
+    'so they run on your OpenXR runtime and Alpha Views XR works in them. Not needed for ' +
+    'OpenXR games.' + #13#10#13#10 +
     'The gesture, controller, keyboard and shapes pictures are saved in the install folder ' +
     '(Gestures.png, Controllers.png, Keyboard.png, Shapes.png) and in the Start menu.' + #13#10#13#10 +
     'Alpha Views XR by GmoLargey - https://github.com/GmoLargey/Alpha-Views-XR' + #13#10 +
