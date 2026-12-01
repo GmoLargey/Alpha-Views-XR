@@ -13,13 +13,16 @@ NEW IN THIS VERSION
   (you choose in setup). Pick your OpenXR runtime in it, go back to your
   default or SteamVR in one click, and update OpenComposite-Depth from a
   newer release zip. Not needed for OpenXR games.
+  Tested with Automobilista 2 and Half-Life: Alyx.
 - Calibrate depth: if boxes cut the game out at the wrong distance, the
-  button on the guide panel walks you through it. Put a flat window on the
-  face of your real wheel or yoke, then slide a 7 cm box until the game's
-  wheel inside it turns to passthrough. Saved for each game.
+  button on the guide panel walks you through it (shown once the game
+  reports its depth). Put a flat window on the face of your real wheel or
+  yoke, then slide a 7 cm box until the game's wheel inside it turns to
+  passthrough. Saved for each game.
 - Pointing at a window's buttons shows their names: what a tap does (e.g.
   KEEP GAME / REMOVE GAME, LOCK ANGLE), or the box faces and see-through
-  setting.
+  setting. The green box handle shows the box depth and how to change it
+  (pinch and pull with hands, thumbstick up / down with controllers).
 - From 1.6.3: hands see-through slider; window see-through with a soft key
   colour (Steam Link).
 - From 1.6.1: alpha passthrough on SteamVR when it's offered (Steam Frame).

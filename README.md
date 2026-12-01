@@ -58,6 +58,7 @@ the keyboard.
   need **Alpha Views XR Injector** (installed with it), which loads GmoLargey's
   [OpenComposite-Depth](https://github.com/GmoLargey/OpenComposite-Depth) instead of SteamVR so the game runs on
   your OpenXR runtime. It isn't needed for OpenXR games, and doesn't add depth to OpenXR games that don't send it.
+  Tested with Automobilista 2 and Half-Life: Alyx.
 - A streamer or runtime with an **alpha channel** option, or with **colour-key passthrough**
   (e.g. Virtual Desktop).
 - Boxes, keep boxes and hands behind objects need the game to send its depth
