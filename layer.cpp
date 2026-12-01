@@ -3905,6 +3905,17 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 }
                 if (active) icon(DepthHandle(w), dr, ICON_DEPTH, 1, 0.9f, 0.2f, face, face);
                 else icon(DepthHandle(w), dr, ICON_DEPTH, hover ? 0.3f : 0.1f, hover ? 0.9f : 0.68f, hover ? 0.4f : 0.22f, face, face);
+                if (hover || active) {   // (1.7.0) the depth above the handle, and how to change it below:
+                    // hands pull the handle; with controllers the thumbstick is the easy way (pulling works too)
+                    char txt[48];
+                    if (w.hd > 0) snprintf(txt, sizeof txt, "BOX DEPTH %d CM", (int)lroundf(w.hd * 200));
+                    else snprintf(txt, sizeof txt, "FLAT: MAKE IT A BOX");
+                    const bool ctl = g_hand[2].active || g_hand[3].active;
+                    const XMVECTOR at = DepthHandle(w);
+                    const float fs = FarScale(at), pitch = 0.0022f * fs, off = (kDepthHandleR * 1.25f + 0.008f) * fs + pitch * 3.5f;
+                    DotText(txt, at + XMVectorSet(0, off, 0, 0), pitch, 1.0f, 0.92f, 0.45f);
+                    DotText(ctl ? "THUMBSTICK UP / DOWN" : "PINCH AND PULL", at - XMVectorSet(0, off, 0, 0), pitch * 0.85f, 0.8f, 0.85f, 0.9f);
+                }
             }
             // see-through slider (alpha mode): a track of dots, lit up to the knob, and the knob (half-filled
             // ring). Grab the knob and slide it: top = room only, bottom = game only.

@@ -83,6 +83,8 @@ above it: what a tap does, or what it's set to.
   Magenta curve (inside a corner) drag to round that corner
   Green box (right of the window, pull towards you to make a box, deeper.
   dotted link)                    Push back flat for a flat window
+                                  (pointed at: shows the depth; controllers:
+                                  thumbstick up / down is easier)
   Solid box button (beside green) keep box on / off (white while on, section 7)
   Box faces button (beside keep)  which faces of a box show passthrough: whole box,
                                   top + far wall, far wall + floor, or all but
