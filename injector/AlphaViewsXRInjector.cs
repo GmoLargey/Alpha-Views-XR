@@ -66,77 +66,74 @@ class AlphaViewsXRInjector : Form
 		FormBorderStyle = FormBorderStyle.FixedSingle;
 		MaximizeBox = false;
 		StartPosition = FormStartPosition.CenterScreen;
-		ClientSize = new Size(560, 640);
+		ClientSize = new Size(560, 600);
 		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
 		Label about = new Label {
-			Text = "For OpenVR (SteamVR) games only. It loads GmoLargey's custom OpenComposite (OpenComposite-Depth) "
-				+ "in place of SteamVR, so the game runs on your OpenXR runtime and Alpha Views XR works in games that "
-				+ "don't use OpenXR, with their depth for box windows.\r\n"
-				+ "Not needed for OpenXR games (with depth or without), and it doesn't add depth to OpenXR games that "
-				+ "don't send it.",
+			Text = "For OpenVR (SteamVR) games only: loads GmoLargey's OpenComposite-Depth so "
+				+ "Alpha Views XR works in them. Not needed for OpenXR games.",
 			BackColor = Color.FromArgb(232, 240, 250), Padding = new Padding(8)
 		};
-		about.SetBounds(12, 12, 536, 104);
+		about.SetBounds(12, 12, 536, 64);
 
 		statusLabel.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
-		statusLabel.SetBounds(16, 124, 528, 34);
-		detailLabel.SetBounds(16, 158, 528, 40);
+		statusLabel.SetBounds(16, 84, 528, 34);
+		detailLabel.SetBounds(16, 118, 528, 40);
 		detailLabel.ForeColor = Color.DimGray;
 
 		ocButton.Text = "Use OpenComposite";
-		ocButton.SetBounds(16, 202, 172, 48);
+		ocButton.SetBounds(16, 162, 172, 48);
 		ocButton.Click += delegate { UseOpenComposite(); };
 		defaultButton.Text = "Default";
-		defaultButton.SetBounds(194, 202, 172, 48);
+		defaultButton.SetBounds(194, 162, 172, 48);
 		defaultButton.Click += delegate { RestoreDefault(true); };
 		steamButton.Text = "Use SteamVR";
-		steamButton.SetBounds(372, 202, 172, 48);
+		steamButton.SetBounds(372, 162, 172, 48);
 		steamButton.Click += delegate { Switch(SteamVRPath()); };
 		ToolTip tips = new ToolTip();
 		tips.SetToolTip(defaultButton, "Put back the OpenVR runtime list you had before using the injector");
 
 		lockBox.Text = "Lock the file so SteamVR can't switch it back";
-		lockBox.SetBounds(16, 256, 528, 26);
+		lockBox.SetBounds(16, 216, 528, 26);
 		lockBox.CheckedChanged += delegate { if (!updatingLock) SetLocked(lockBox.Checked); };
 
 		Label xrTitle = new Label { Text = "OpenXR runtime (what OpenComposite runs on):" };
-		xrTitle.SetBounds(16, 292, 528, 22);
+		xrTitle.SetBounds(16, 252, 528, 22);
 		xrBox.DropDownStyle = ComboBoxStyle.DropDownList;
-		xrBox.SetBounds(16, 316, 528, 28);
+		xrBox.SetBounds(16, 276, 528, 28);
 		Button xrSet = new Button { Text = "Set" };
-		xrSet.SetBounds(16, 350, 172, 32);
+		xrSet.SetBounds(16, 310, 172, 32);
 		xrSet.Click += delegate { SetOpenXR(); };
 		Button xrAdd = new Button { Text = "Add runtime..." };
-		xrAdd.SetBounds(194, 350, 172, 32);
+		xrAdd.SetBounds(194, 310, 172, 32);
 		xrAdd.Click += delegate { AddRuntime(); };
 		tips.SetToolTip(xrAdd, "Add an OpenXR runtime that isn't listed: pick its .json file");
-		openxrLabel.SetBounds(16, 388, 528, 64);
+		openxrLabel.SetBounds(16, 348, 528, 64);
 		openxrLabel.ForeColor = Color.DarkRed;
 
 		Label ocTitle = new Label { Text = "OpenComposite-Depth:" };
-		ocTitle.SetBounds(16, 456, 528, 22);
-		ocLabel.SetBounds(16, 478, 528, 40);
+		ocTitle.SetBounds(16, 416, 528, 22);
+		ocLabel.SetBounds(16, 438, 528, 40);
 		ocLabel.ForeColor = Color.DimGray;
 		Button update = new Button { Text = "Update OpenComposite-Depth..." };
-		update.SetBounds(16, 522, 260, 34);
+		update.SetBounds(16, 482, 260, 34);
 		update.Click += delegate { UpdateFromZip(); };
 		tips.SetToolTip(update, "Pick a newer OpenComposite-Depth release zip");
 		LinkLabel releases = new LinkLabel { Text = "Get new versions" };
-		releases.SetBounds(284, 529, 260, 24);
+		releases.SetBounds(284, 489, 260, 24);
 		releases.LinkClicked += delegate { Process.Start(ReleasesUrl); };
 
 		Button settings = new Button { Text = "OpenComposite settings" };
-		settings.SetBounds(16, 562, 260, 32);
+		settings.SetBounds(16, 522, 260, 32);
 		settings.Click += delegate { EditSettings(); };
 		Button log = new Button { Text = "Open OpenComposite log" };
-		log.SetBounds(284, 562, 260, 32);
+		log.SetBounds(284, 522, 260, 32);
 		log.Click += delegate { OpenLog(); };
 		Button folder = new Button { Text = "Open OpenComposite folder" };
-		folder.SetBounds(16, 600, 260, 32);
+		folder.SetBounds(16, 560, 260, 32);
 		folder.Click += delegate { Directory.CreateDirectory(ocBin); Process.Start("explorer.exe", "\"" + ocBin + "\""); };
 		Button bundled = new Button { Text = "Back to the installed version" };
-		bundled.SetBounds(284, 600, 260, 32);
+		bundled.SetBounds(284, 560, 260, 32);
 		bundled.Click += delegate { if (CopyBundled(true)) MessageBox.Show(this, "OpenComposite is back to the version installed with Alpha Views XR.", Text); Refresh2(); };
 
 		Controls.AddRange(new Control[] { about, statusLabel, detailLabel, ocButton, defaultButton, steamButton, lockBox, xrTitle, xrBox, xrSet, xrAdd,
