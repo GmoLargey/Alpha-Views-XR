@@ -15,7 +15,7 @@ Log: %LOCALAPPDATA%\OpenComposite\logs\opencomposite.log
 Source and licence
 ------------------
 GPL-3.0 (LICENSE.txt in the Alpha Views XR folder). Source:
-https://github.com/GmoLargey/OpenComposite-Depth (branch alpha-views), a fork of OpenComposite
+https://github.com/GmoLargey/OpenComposite-Depth (branch main), a fork of OpenComposite
 https://gitlab.com/znixian/OpenOVR with WinlatorXR's OpenComposite fixes and depth support.
 Includes MinHook (BSD-2-Clause, LICENSE_MINHOOK.txt), inih (LICENSE_INIH.txt) and the OpenVR
 headers (LICENSE_OPENVR.txt).
