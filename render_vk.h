@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 GmoLargey. Part of Alpha Views XR (GNU GPL version 3, see LICENSE.txt).
 //
-// Vulkan games (1.5.0): the same drawing as DrawMaskD3D in layer.cpp, with the same shaders
-// (shaders.hlsl compiled to SPIR-V by dxc), recorded into our own command buffer and submitted on the
-// game's queue just before it releases the swapchain image. Included by layer.cpp (one translation
-// unit): it uses the layer's state (windows, handle instances, guide pixels, ...).
-//
-// What OpenXR promises (XR_KHR_vulkan_enable): at xrReleaseSwapchainImage the image is in
-// COLOR_ATTACHMENT_OPTIMAL (depth images: DEPTH_STENCIL_ATTACHMENT_OPTIMAL) with the game's work on it
-// already submitted to the queue named in the session's graphics binding, and the queue is
-// externally synchronized around OpenXR calls, so submitting there from inside the release call
-// lands in order after the game's drawing and before the runtime reads the image.
-// The game's depth images get the SAMPLED usage bit added when they're created, so psBox can read
-// them directly (moved to a read-only layout for the draw and back).
+// Vulkan games (1.5.0): the same drawing as DrawMaskD3D, with the same shaders (SPIR-V), recorded into our own
+// command buffer and submitted on the game's queue inside xrReleaseSwapchainImage, where OpenXR guarantees the
+// game's work is already submitted. Depth images get SAMPLED usage at creation so psBox can read them.
+// Included by layer.cpp (one translation unit).
 
 // macro lists: kept as written
 // clang-format off

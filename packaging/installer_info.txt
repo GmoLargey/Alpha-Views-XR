@@ -1,4 +1,4 @@
-ALPHA VIEWS XR  v1.7.0  by GmoLargey
+ALPHA VIEWS XR  v1.7.1  by GmoLargey
 https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software (GNU GPL version 3).
@@ -6,31 +6,19 @@ See your real hands, steering wheel and flight controls inside PC VR games with
 added depth support, using your headset's passthrough camera.
 
 NEW IN THIS VERSION
-- Alpha Views XR Injector, for OpenVR (SteamVR) games: loads GmoLargey's
-  custom OpenComposite (OpenComposite-Depth) instead of SteamVR, so OpenVR
-  games run on your OpenXR runtime and Alpha Views XR works in them, with
-  their depth for box windows (Direct3D 11). Desktop icon and/or Start menu
-  (you choose in setup). Pick your OpenXR runtime in it, go back to your
-  default or SteamVR in one click, and update OpenComposite-Depth from a
-  newer release zip. Not needed for OpenXR games.
+- 1.7.1: tidier source code (shorter comments, .clang-format). No changes
+  in use.
+- Alpha Views XR Injector (1.7.0): runs OpenVR (SteamVR) games through
+  OpenComposite-Depth so Alpha Views XR works in them, with depth.
+  Desktop / Start menu icon. Not needed for OpenXR games.
   Tested with Automobilista 2 and Half-Life: Alyx.
-- Calibrate depth: if boxes cut the game out at the wrong distance, the
-  button on the guide panel walks you through it (shown once the game
-  reports its depth). Put a flat window on the face of your real wheel or
-  yoke, then slide a 7 cm box until the game's wheel inside it turns to
-  passthrough. Saved for each game.
-- Pointing at a window's buttons shows their names: what a tap does (e.g.
-  KEEP GAME / REMOVE GAME, LOCK ANGLE), or the box faces and see-through
-  setting. The green box handle shows the box depth and how to change it
-  (pinch and pull with hands, thumbstick up / down with controllers).
-- From 1.6.3: hands see-through slider; window see-through with a soft key
-  colour (Steam Link).
-- From 1.6.1: alpha passthrough on SteamVR when it's offered (Steam Frame).
-- From 1.6.0: camera mode (SteamVR headset cameras: Index, Vive Pro, Reverb G2
-  with Oasis, ...): cutouts show the headset camera's picture.
-- Earlier: see-through slider, Vulkan, Linux, box faces, lock and snap
-  buttons, deep boxes, circle windows, free shapes, keep boxes, key colours,
-  presets and more (see README.txt).
+- Calibrate depth (1.7.0): fixes boxes that cut at the wrong distance, from
+  the guide panel. Saved per game.
+- Button names (1.7.0): pointing at a window's buttons shows what they do;
+  the green box handle shows the box depth.
+- Earlier: hands and window see-through sliders, camera mode, Vulkan,
+  Linux, box faces, keep boxes, free shapes, key colours, presets and more
+  (see README.txt).
 
 BEFORE YOU START
 - Windows 10/11 (64-bit), and a headset with passthrough streaming PC VR.

@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 GmoLargey. Part of Alpha Views XR (GNU GPL version 3, see LICENSE.txt).
 //
-// Camera mode (1.6.0): the headset's own cameras through SteamVR (Valve Index, Vive Pro, Reverb G2
-// with the Oasis driver, ...). Only with SteamVR as the OpenXR runtime: the layer connects to SteamVR
-// from inside the game as a background OpenVR app (as openxr-steamvr-passthrough does), reads the
-// camera pictures on its own thread, and the cutouts are painted with the camera picture instead of
-// being made transparent. The game's frames stay solid, so no alpha channel is needed.
-//
-// openvr_api (BSD-3-Clause, from the OpenVR SDK) is loaded at run time from beside the layer, only
-// when the runtime is SteamVR: nothing is linked, and other runtimes never load it.
-//
-// camera.cfg (optional, in the settings folder; as in Alpha Views VR), for testing new headsets:
-//   frame=1|2    1 Undistorted, 2 MaximumUndistorted (default)
-//   pose=0|1     0 the frame header's pose (default), 1 always the pose at exposure time
-//   camera=N     which camera's picture to use (default 0)
-// Dev / tests only: ALPHA_VIEWS_FAKE_CAMERA=1 makes up a camera (a test pattern seen from each eye).
+// Camera mode (1.6.0, SteamVR only): connects as a background OpenVR app, reads the headset camera on its own
+// thread and paints cutouts with it; game frames stay solid. openvr_api is loaded at run time, never linked.
+// camera.cfg (optional): frame=1|2 (Undistorted / MaximumUndistorted), pose=0|1 (header / exposure), camera=N.
+// Tests only: ALPHA_VIEWS_FAKE_CAMERA=1 makes up a camera.
 
 #include <openvr.h>
 #include <atomic>

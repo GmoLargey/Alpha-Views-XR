@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Guide panel drawing on Linux, in place of GDI: text by stb_truetype (the desktop's sans-serif font,
-// sized to take about Segoe UI's width, as the panel is laid out for it), rounded rectangles, circles
-// and the built-in gesture pictures (24-bit BMPs, linux/embed_bmps.cmake). Included by layer.cpp only.
+// Linux guide panel drawing in place of GDI: stb_truetype text, shapes and the gesture BMPs. Included by layer.cpp.
 #pragma once
 #ifndef _WIN32
 #include <strings.h>

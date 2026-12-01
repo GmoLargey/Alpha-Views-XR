@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 GmoLargey. Part of Alpha Views XR (GNU GPL version 3, see LICENSE.txt).
 //
-// Test harness (not shipped): a pretend OpenXR runtime and game around the layer, to check its drawing
-// without a headset. It loads the layer library, creates a session (Vulkan, or D3D11 on Windows), a
-// stereo colour swapchain (2 array slices) and a depth swapchain, "renders" each frame (clears colour,
-// and depth to a flat wall 2 m away), runs the layer's hooks like a game would (locate views, release,
-// end frame) and saves the last frame's left eye as a PNG: RGB, and alpha (passthrough) as grey.
-//
+// Test harness (not shipped): a pretend OpenXR runtime and game that drive the layer (Vulkan or D3D11) and save
+// the left eye as a PNG (alpha as grey). Windows come from windows_AVXR_Harness.cfg (written by the test script).
 //   xr_harness <layer library> <vulkan|d3d11> <out.png> [frames] [edit]
-//
-// "edit" presses Ctrl+Alt+E (Windows) after a few frames, for the guide panel and handles.
-// The windows come from %LOCALAPPDATA%\AlphaViewsXR\windows_AVXR_Harness.cfg (written by the test script).
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN

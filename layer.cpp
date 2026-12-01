@@ -4,109 +4,16 @@
 //
 // Alpha Views XR - OpenXR API layer by GmoLargey (https://github.com/GmoLargey/Alpha-Views-XR).
 //
-// Makes parts of the game's image transparent (alpha 0) and asks the runtime for
-// ALPHA_BLEND, so the headset's passthrough shows the real world there:
-//   - your tracked hands (tight to the hand, no forearm)
-//   - "windows": rounded rectangles you create and edit with hand gestures or controllers.
-//     A window can be flat (everything inside its outline is passthrough) or a BOX with depth:
-//     then only the parts of the game that lie inside the box turn into passthrough, using the
-//     depth buffer the game sends (XR_KHR_composition_layer_depth). Example: a box around the
-//     steering wheel shows the real wheel and hands, but the game's dials behind it stay visible.
-//     Games that send no depth: a box acts like a solid block (its whole outline is passthrough).
-//     Overlapping windows combine, and the innermost box wins: where the game's surface lies inside
-//     more than one box, the smallest of them decides (normal box = passthrough, keep box = the
-//     game stays). So a keep box inside a normal box (or a flat window) keeps one game object, and
-//     a normal box inside a keep box cuts part of the kept object to passthrough.
-// D3D11 games. D3D12 games: experimental, off by default (Ctrl+Alt+D, via D3D11On12); the game's
-// D3D12 depth images are wrapped too, so boxes use depth there as well.
-//
-// Gestures (hand tracking, put controllers down):
-//   Picture frame    both hands make an L, thumb tips together or a small gap apart, index fingers up (or L's at opposite corners), hold ~0.6 s.
-//                    Not in edit mode -> opens edit mode (no window made).
-//                    In edit mode     -> new window between your hands, selected.
-//   Thumbs up        hold ~0.8 s in edit mode -> lock in edits (edit mode off, saves).
-//                    Never turns edit mode on (a thumb off the wheel rim looks the same).
-//   Thumbs down      hold ~0.8 s in edit mode -> delete the selected window
-//   Prayer           palms together, fingers pointing the same way, hold ~0.8 s
-//                    -> show/hide hand cutouts (saved)
-//   V sign           index + middle up and apart, hold ~0.8 s in edit mode -> next cutout colour
-//                    (alpha / green / blue / pink). Edit mode only, so it can't fire while driving.
-//   In edit mode, pinch (the headset's own pinch, XR_EXT_hand_interaction):
-//     Eye tracking headsets (XR_EXT_eye_gaze_interaction): LOOK at a dot or window
-//     (it highlights) and pinch wherever your hand is. Hand motion then drives it,
-//     scaled up for far targets. No hand rays.
-//     Without eye tracking: pinch with your hand at the dot / window itself.
-//     Handles are discs with a symbol for what they do (vsIcon / psIcon):
-//     window / centre (blue, 4-way arrow)  select it (stays selected) and grab: move, tilt, rotate
-//     corner (orange, diagonal arrow)  selected window only: resize; shrink until tiny to delete
-//     inside corner (magenta, curve)   selected window only: drag to round that corner.
-//                          (Not shown on circles.)
-//     circle (teal, ring)  above the window, beside the purple button: rectangle <-> circle /
-//                          ellipse. Size, box depth and keep all still work.
-//     depth (green, wire box)  selected window only, on its right edge: pull it towards you to
-//                          turn the window into a box and make it deeper; push it back flat.
-//     keep (solid green box on white; grey while off)  beside the depth handle: keep box, the
-//                          inverse of a box. The window shows passthrough, but the game's
-//                          surfaces inside the box (or in front of it) stay, e.g. a character
-//                          standing in it. Needs the game's depth.
-//     box faces (boxes only, past the keep button; its colour is the mode): which faces of the box
-//                          are passthrough, as in Alpha Views VR. Green: the whole box (as above).
-//                          Orange: top + far wall. Blue: far wall + floor. Purple: all but the front
-//                          and the floor. The chosen faces act as walls: a pixel is passthrough where
-//                          your view of the game crosses one, so game surfaces in front of a wall or
-//                          inside the box stay (keep doesn't apply). Without game depth the walls
-//                          are drawn as if the game were far away. Saved with the window.
-//     type (purple)        above the selected window: rounded rectangle <-> free shape (shows
-//                          the outline it switches to).
-//     lock (padlock, left of the purple button; gold while locked, grey while not): lock the
-//                          window's angle. Moving it then never tilts or turns it (it follows the
-//                          point you grabbed); only the snap button turns it. Saved with the window.
-//     snap (pale blue, upright post, right end of the row above the window): square the window
-//                          up with the game world, facing you. First press: whichever is nearest of
-//                          upright facing forward / back (Z), upright facing the side (X), lying
-//                          level (Y). Each further press: the next one of the three.
-//     Boxes can be as deep as you like (up to 100 m; the thumbstick speeds up on deep boxes).
-//     Free shapes (up to 32 points, flat or box): orange point handles drag (tap = remove),
-//     small "+" handles on the edges add a point, the pencil arms tracing (red): the next pinch
-//     draws the outline, release to finish.
-//
-// Controllers (work alongside hand tracking; only when the game itself has controller bindings,
-// or has no input at all):
-//   Both grips + both triggers, hold ~1.2 s   edit mode on / lock in edits (saves)
-//   In edit mode:
-//     Trigger                 = pinch: at a dot/window with the controller tip, or look + trigger
-//     Both grips, hold ~0.6 s = new window between the two controller tips (opposite corners)
-//     Thumbstick up / down    = selected window deeper / shallower (box depth)
-//     No eye tracking: each controller shows a laser. Trigger grabs what it points at; while
-//     holding a window with it, thumbstick up / down pushes / pulls it, left / right turns it.
-//   Ctrl+Alt+O: hands behind game objects (on by default). Hand cutout pixels are tested against the game's
-//   depth (vsSphereD / psHandD), so closer game surfaces cover the hand.
-//   Runtimes that turn tracked hands into pretend controllers (Virtual Desktop): while a hand's
-//   joints are tracked, that side's controller input is ignored (on SteamVR only when we got
-//   XR_EXT_hand_tracking_data_source and asked for real hands only; otherwise its hand
-//   joints come from the controllers).
-//     Thumbstick press        = next cutout colour
-//     B or Y, hold ~0.8 s     = delete the selected window
-//
-// Hotkeys (Ctrl+Alt + key): E edit mode, P windows on/off, J hand cutouts on/off,
-//                           V tint cutouts to see them, X delete all windows,
-//                           N new window in front of you, G edit-mode guide panel on/off (saved),
-//                           - / = shrink / grow hand cutouts (saved),
-//                           [ / ] selected window's box depth -/+ 1 cm (saved),
-//                           D experimental D3D12 support on/off (saved, next game launch),
-//                           K force alpha on/off, for runtimes that pass alpha on without offering ALPHA_BLEND (saved;
-//                             asks for ALPHA_BLEND anyway, falling back to the game's blend mode if it's rejected),
-//                           C cutout colour: alpha / green / blue / pink (saved per runtime). A key
-//                             colour paints cutouts solid for streamers that chroma-key it to their
-//                             passthrough (e.g. Virtual Desktop); boxes still use the game's depth.
-// Runtimes without ALPHA_BLEND: the layer stays active (edit mode works) but draws no cutouts
-// until a key colour or force alpha is chosen.
-//
+// Cuts passthrough into the game's image (alpha 0 with ALPHA_BLEND, or a key colour): tracked hands
+// and user-placed windows. A window can be flat or a box; boxes use the game's depth
+// (XR_KHR_composition_layer_depth) so only game surfaces inside them turn to passthrough, and the
+// innermost box wins where boxes overlap (keep boxes keep the game instead).
+// Graphics: D3D11, D3D12 (experimental, via D3D11On12) and Vulkan (render_vk.h).
+// Controls (gestures, controllers, Ctrl+Alt hotkeys): see packaging/README.txt.
 // Windows are saved per game in %LOCALAPPDATA%\AlphaViewsXR\.
 
-// Graphics: D3D11, D3D12 (Windows) and Vulkan (Windows and Linux, 1.5.0: render_vk.h). On Linux the
-// layer is Vulkan only; the guide panel's text is drawn with stb_truetype there (guide_font.h) instead
-// of GDI, and Ctrl+Alt hotkeys don't exist (everything is in the headset).
+// On Linux the layer is Vulkan only, the guide panel's text uses stb_truetype (guide_font.h) and
+// there are no hotkeys.
 #ifdef __linux__
 // The classic scanf / strtoul, not glibc 2.38's C23 versions, so the layer also loads on older distros.
 #include <features.h>
@@ -332,9 +239,7 @@ struct Window {
     // Lock (1.4.3): moving the window never changes its angle (no tilting while you push it about).
     // Only the snap button turns a locked window.
     bool lock = false;
-    // Box faces (1.5.0, as in Alpha Views VR): which faces of a box are passthrough. 0 the whole box
-    // (as before), 1 top + far wall, 2 far wall + floor, 3 all but the front and the floor. In modes
-    // 1-3 the faces are walls: the game's surfaces in front of them (or inside the box) stay.
+    // Box faces (1.5.0): 0 whole box, 1 top + far wall, 2 far wall + floor, 3 all but front + floor. Modes 1-3 act as walls.
     int boxMode = 0;
     // See-through (1.5.1, as in Alpha Views VR): how much of the room shows through the window in alpha
     // mode, 1 all (as before) .. 0 none. Key colours can't be partly see-through: ignored there.
@@ -359,13 +264,9 @@ static XMMATRIX WinMatrix(const Window& w) {
 static XMVECTOR WinToWorld(const Window& w, float x, float y, float z = 0) {
     return XMVector3TransformCoord(XMVectorSet(x, y, z, 1), WinMatrix(w));
 }
-// Depth handle: outside the right edge, on the window's centre line (the middle of the box, where every
-// other handle is, so it stays put however deep the box gets). Far enough out to keep clear of the corner
-// handles, even on a short window.
+// Depth handle: right of the window on its centre line (stays put however deep the box), clear of the corners.
 static const float kDepthOut = 0.075f;
-// Edit-mode handles grow with distance (FarScale, up to 3x), so far windows' handles stay visible. The
-// handles beside and above a window spread out by the same factor, or on a far window the bigger
-// discs would crowd together and overlap. Spread: that factor at the window's right / top edge.
+// Handles grow with distance (FarScale, up to 3x); handles beside / above a window spread by the same factor so they don't overlap.
 static float FarScale(XMVECTOR p);
 static float SpreadSide(const Window& w) { return FarScale(WinToWorld(w, w.hw, 0, 0)); }
 static float SpreadTop(const Window& w) { return FarScale(WinToWorld(w, 0, w.hh, 0)); }
@@ -535,10 +436,8 @@ static bool TraceAtStart(const std::vector<XMFLOAT2>& path) {
     float dx = path.back().x - path[0].x, dy = path.back().y - path[0].y;
     return dx * dx + dy * dy < kTraceClose * kTraceClose;
 }
-// A traced outline. Back at the start dot: the whole path. Otherwise, if the path crosses itself,
-// the biggest closed loop it makes (so a wobble near the start can't win over the real outline),
-// unless that loop is much smaller than the whole path, which is then closed straight across.
-// Then thin it to kMaxShapePts points.
+// A traced outline: the whole path if it ends at the start, else its biggest self-crossing loop
+// (unless much smaller than the path), thinned to kMaxShapePts.
 static std::vector<XMFLOAT2> TraceToShape(const std::vector<XMFLOAT2>& path) {
     std::vector<XMFLOAT2> loop = path;
     if (!TraceAtStart(path)) {
@@ -646,9 +545,7 @@ struct SwapchainInfo {
     VkSwapchainData vk;
 };
 
-// Sphere instance (hand cutouts), or an edit-mode handle disc (vsIcon / psIcon in shaders.hlsl).
-// Handles: ax / bx = the disc's right / up (zero: faces the eye), icon = ICON_*, g = symbol colour
-// (ga 0 = automatic: white, or dark on light discs).
+// Hand sphere or edit-mode handle disc (vsIcon / psIcon). ax / bx: disc axes (zero = faces the eye), g: symbol colour (ga 0 = auto).
 struct Inst {
     float x, y, z, r, cr, cg, cb, ca;
     float ax = 0, ay = 0, az = 0, icon = 0;
@@ -789,9 +686,7 @@ static float Glyph(int id, P p) {
 }
 } // namespace glyph
 
-// GRAB_POINT: a shape point (corner = its index). GRAB_ADDPT: a shape edge's middle dot (becomes a
-// new point). GRAB_TYPE / GRAB_DRAWBTN: the buttons above the window (act on pinch).
-// GRAB_TRACE: drawing a new outline. GRAB_KEEPBTN: the keep-box button next to the depth dot.
+// GRAB_POINT / GRAB_ADDPT: shape point / edge dot (corner = index). GRAB_TYPE / GRAB_DRAWBTN / GRAB_KEEPBTN: buttons. GRAB_TRACE: drawing.
 enum GrabMode {
     GRAB_NONE,
     GRAB_MOVE,
@@ -879,9 +774,7 @@ struct HandState {
     bool sysPinchLogged = false;
 };
 
-// System pinch via XR_EXT_hand_interaction actions. Our action set is added to the game's
-// xrAttachSessionActionSets / xrSyncActions calls. If the game never attaches any actions
-// (like the test app), we attach and sync our own set after a few seconds.
+// System pinch (XR_EXT_hand_interaction): our action set joins the game's attach / sync, or attaches itself if the game has none.
 struct Actions {
     XrActionSet set = XR_NULL_HANDLE;
     XrAction pinchValue = XR_NULL_HANDLE, pinchPose = XR_NULL_HANDLE;
@@ -893,10 +786,8 @@ struct Actions {
     int frames = 0;
 };
 
-// Controller input for edit mode. Created with the instance, because games suggest their
-// bindings before they create a session. Our bindings are only ADDED to the game's own
-// suggestion for the same controller (a separate suggestion for a profile would replace the
-// game's). Apps without any input get our own suggestions instead.
+// Controller input for edit mode, made with the instance (games suggest bindings before the session).
+// Added to the game's own suggestion: a separate one would replace it.
 struct CtlActions {
     XrActionSet set = XR_NULL_HANDLE;
     XrAction pose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, squeeze = XR_NULL_HANDLE;
@@ -964,11 +855,7 @@ static std::vector<XrView> g_endViews; // last submitted views (pose, fov) and t
 static XrSpace g_endSpace = XR_NULL_HANDLE;
 static bool g_spawnAhead = false; // Ctrl+Alt+N: new window in front of the head, made in the next UpdateFrame
 static bool g_forceAlpha = false; // set layer alpha flags without ALPHA_BLEND (Ctrl+Alt+K, saved)
-// How cutouts show the real world. 0 = alpha: transparent, the runtime's own passthrough shows through
-// (needs ALPHA_BLEND or force alpha). 1-3 = key colour: cutouts are painted solid green / blue / pink so a
-// streamer that chroma-keys (e.g. Virtual Desktop) swaps that colour for its passthrough.
-// 4 = camera (1.6.0, SteamVR only): cutouts are painted with the headset camera's picture (camera_vr.h).
-// Ctrl+Alt+C cycles it. Saved per runtime, so PICO can stay on alpha while Virtual Desktop uses a colour.
+// Cutout mode: 0 alpha, 1-3 key colour green / blue / pink, 4 camera (SteamVR, camera_vr.h). Ctrl+Alt+C; saved per runtime.
 static const int KEY_CAMERA = 4, kKeyModes = 5;
 static int g_keyMode = 0;
 static bool g_keyChosenWithCam = false; // the saved mode was picked while a headset camera was there
@@ -1013,18 +900,13 @@ static bool g_guidePinned = false; // moved by hand: stays put until edit mode e
 static int g_guideBtnState = 0; // move-all button: 0 idle, 1 pointed at, 2 held
 static std::vector<std::pair<XMFLOAT3, XMFLOAT4>> g_allStart; // move all: windows at the start
 static bool g_guideOn = true; // Ctrl+Alt+G: guide panel while editing (saved)
-// Game sends depth: -1 not known yet, 0 no, 1 yes,
-// 2 game made a depth image but doesn't send it with its frames (UEVR: "Enable Depth" off),
-// 3 game sends depth, but only on a later projection layer than the one cutouts are drawn on.
+// Game depth: -1 unknown, 0 no, 1 yes, 2 made but not sent (UEVR "Enable Depth" off), 3 sent on a later layer than ours.
 static int g_gameDepth = -1;
 static bool g_gameMadeDepth = false; // game created a depth swapchain this session
 static int g_noDepthFrames = 0; // frames seen without depth (wait a bit before saying "no")
 static float g_gameNearZ = 0, g_gameFarZ = 0;
-// Depth calibration (1.7.0). Some games send depth with the wrong near plane (Automobilista 2 through
-// OpenComposite reads 1.8x too far), which only scales every distance, so one factor per game fixes it:
-// real distance of the steering wheel / where a box has to be to cut out the game's wheel. Saved per game
-// (depthscale_<game>.cfg). While the calibration pair is out, depth is read unscaled, so the measurement
-// doesn't chase its own result.
+// Depth calibration (1.7.0): one scale per game for depth with the wrong near plane
+// (depthscale_<game>.cfg). Read unscaled while calibrating.
 static float g_depthScale = 1.0f;
 static bool g_calibrating = false;
 static int g_calibStep = 0; // 1 = mark the real wheel (flat window), 2 = match the game's wheel (box)
@@ -1105,9 +987,7 @@ static ID3D11Buffer* g_sphereIB = nullptr;
 static ID3D11Buffer* g_instVB = nullptr;
 static ID3D11BlendState* g_bsAlphaOnly = nullptr;
 static ID3D11BlendState* g_bsAll = nullptr;
-// Key colour mode, partly see-through windows (1.6.2): each pixel's see-through amount is gathered in
-// alpha with MAX (the same pixel drawn twice, by overlapping windows or a box's front and back faces,
-// stays the same), then one fullscreen pass mixes in the key colour by that alpha.
+// Key colour, partly see-through windows (1.6.2): see-through gathered in alpha with MAX, then one pass mixes in the key colour.
 static ID3D11BlendState* g_bsAlphaMax = nullptr;
 static ID3D11BlendState* g_bsDestAlpha = nullptr;
 // Alpha mode, hands partly see-through (1.6.3): alpha = min(alpha, 1 - see), so a hand never shows less
@@ -1349,9 +1229,7 @@ static int NextKeyMode(int m) {
     int n = (m + 1) % kKeyModes;
     return n == KEY_CAMERA && !g_camAvailable ? 0 : n;
 }
-// The see-through slider works in every mode that shows the room. Key colour mode (1.6.2): the key colour
-// is mixed over the game by the see-through amount, for streamers whose key has a soft falloff (Steam
-// Link's Key Threshold gives partial transparency to colours near the key colour).
+// See-through slider: every mode that shows the room. Key colour mixes by the amount (needs a soft key, e.g. Steam Link).
 static bool SeeWorks() { return CutoutsShown(); }
 static float SeeOf(const Window& w) { return SeeWorks() ? w.see : 1.0f; }
 // The hands slider works in alpha and key colour modes (camera mode: the hand spheres overlap, and
@@ -1743,8 +1621,7 @@ static bool InitD3D(ID3D11Device* device) {
 #endif
 
 // ================================================================ hotkeys
-// Ctrl+Alt shortcuts, registered with Windows (RegisterHotKey) by a small thread of our own that
-// waits for them. Only these key combinations ever reach the layer: it doesn't read the keyboard.
+// Ctrl+Alt shortcuts via RegisterHotKey on our own thread; the layer never reads the keyboard.
 enum HotkeyId {
     HK_E,
     HK_P,
@@ -1881,9 +1758,7 @@ static void HandleKeys() {
         SaveSettings();
     }
     if (kE) SetEdit(!g_edit, "hotkey");
-    // Dev / tests only: ALPHA_VIEWS_EDIT=<frames> turns edit mode on after that many frames, and
-    // ALPHA_VIEWS_SELECT=<n> selects window n (counted from 1) the first time edit mode is on, so its
-    // handles show.
+    // Tests only: ALPHA_VIEWS_EDIT=<frames> turns edit mode on, ALPHA_VIEWS_SELECT=<n> selects window n.
     {
         static int editAfter = atoi(EnvVar("ALPHA_VIEWS_EDIT").c_str()), frame = 0;
         if (editAfter > 0 && ++frame == editAfter) SetEdit(true, "ALPHA_VIEWS_EDIT");
@@ -2015,8 +1890,7 @@ static XMVECTOR FrameCorner(const HandState& h) {
 }
 
 // ================================================================ interaction
-// a, b: the two frame corners (width spans them). ea, eb: extra points that also set the height
-// (index tips for hands; for controllers just a and b again).
+// a, b: frame corners (width). ea, eb: extra points for the height (index tips; controllers: a, b).
 static bool SpawnWindow(XMVECTOR a, XMVECTOR b, XMVECTOR ea, XMVECTOR eb, XMVECTOR head) {
     XMVECTOR c = (a + b) * 0.5f;
     XMVECTOR n = head - c;
@@ -2070,9 +1944,7 @@ static XMMATRIX HandGrabMatrix(const HandState& h) {
     return XMMatrixRotationQuaternion(XMLoadFloat4(&h.grabRot)) * XMMatrixTranslation(h.pinchPt.x, h.pinchPt.y, h.pinchPt.z);
 }
 
-// Free shape handles: a dot per point (orange), a small dot in the middle of each edge (adds a
-// point), and two buttons just above the window: type (purple, rectangle <-> shape) and, for
-// shapes, draw (white; red while armed).
+// Free shape handles: point dots, edge dots (add a point), and the type / draw buttons above the window.
 static const float kPointR = 0.011f, kPointHit = 0.03f, kMidR = 0.0065f, kMidHit = 0.02f;
 static const float kButtonR = 0.013f, kButtonHit = 0.03f;
 // Buttons above the window, left to right: lock, type, draw (free shapes) or circle (rectangles), snap.
@@ -2182,9 +2054,7 @@ static GrabMode GuideTouch(XMVECTOR p, int* idx = nullptr) {
     return GuideButtonAt(l.x, l.y, idx);
 }
 
-// What a ray points at: the guide panel if it's in front, else a handle of the selected window
-// (within a small angle), else the nearest window surface it hits. len = distance along the ray
-// to that point (0 = nothing).
+// What a ray points at: guide panel if in front, else a selected-window handle, else the nearest window hit. len = distance (0 = nothing).
 static GazeTarget RayTarget(XMVECTOR o, XMVECTOR d, float maxDeg, float* len) {
     GazeTarget g;
     float gl = 0;
@@ -2248,9 +2118,7 @@ static GazeTarget RayTarget(XMVECTOR o, XMVECTOR d, float maxDeg, float* len) {
             }
         }
     }
-    // The panel is solid: if the ray reaches it first, that's what it's on. Except the selected window's
-    // handles and buttons: they're drawn on top of the panel, so pointing at one gets it, even with the
-    // panel nearer (otherwise you'd see the button but couldn't press it).
+    // The panel is solid, except the selected window's handles, which are drawn over it.
     float gt;
     XMFLOAT3 l;
     if (onHandle) { // ...unless the handle itself is behind the panel (hidden there, see UpdateGuide)
@@ -2462,10 +2330,7 @@ static void ToggleLock(int wi) {
     Log("Window %d angle %s\n", wi, w.lock ? "locked: moving it keeps its angle (the snap button still turns it)" : "unlocked");
     SaveWindows();
 }
-// Snap button: square the window up with the game world's axes, facing you. Each press goes one step
-// further: upright facing forward / back (Z), upright facing the side (X), lying level (Y), then round
-// again. The first press on a window that isn't square yet picks whichever of the three is nearest,
-// so a window that got tilted while pushing it out just stands back up.
+// Snap: each press steps upright Z, upright X, level Y; the first press picks the nearest.
 static XMVECTOR SnapRot(const Window& w, int k) {
     static const XMVECTOR kAxis[3] = { XMVectorSet(0, 0, 1, 0), XMVectorSet(1, 0, 0, 0), XMVectorSet(0, 1, 0, 0) };
     XMVECTOR q = XMLoadFloat4(&w.rot);
@@ -2541,12 +2406,8 @@ static float HandSeePointX(const HandState& h) {
 }
 
 // ---------------------------------------------------------------- depth calibration (1.7.0)
-// Two steps, with your own windows hidden (put aside in g_calibStash) and only the calibration window out:
-// 1. a flat window, put on the face of your real wheel or yoke (you see it through the window);
-// 2. a 7 cm deep box on the same line of sight, slid nearer / further until the game's wheel inside it turns
-//    to passthrough. Real distance / box distance is the game's depth scale.
-// The calibration window can only be moved (grab, or thumbstick nearer / further): EnforceCalib undoes
-// anything else, and its handles and buttons aren't offered.
+// Own windows hidden (g_calibStash). Step 1: flat window on the real wheel's face. Step 2: 7 cm box slid until
+// the game's wheel cuts out; real / box distance = scale. EnforceCalib allows moving only.
 static const float kCalibBoxHalfDepth = 0.035f; // 7 cm deep
 // The calibration window (-1 when missing).
 static int CalibWin() {
@@ -3074,9 +2935,7 @@ static void UpdateGrab(HandState& h) {
     XMVECTOR rayPt = V(h.aimO) + V(h.aimD) * h.grabDist;
     const bool onPlane =
         h.mode == GRAB_CORNER || h.mode == GRAB_RADIUS || h.mode == GRAB_POINT || h.mode == GRAB_TRACE || h.mode == GRAB_SEE;
-    // Grabbing only selects: nothing moves until the hand / controller has clearly moved, so
-    // pinching or pulling the trigger (which nudges the controller) never shifts the window.
-    // Then it starts from there, without a jump. (Tracing starts straight away.)
+    // Grabbing only selects until the hand clearly moves, so a pinch or trigger pull never nudges the window.
     if (!h.dragging && h.mode != GRAB_TRACE) {
         bool go = Dist(V(h.pinchPt), V(h.pinchStartPt)) >= (h.isCtl ? 0.01f : 0.012f);
         if (h.isCtl) { // controllers are steady enough to also start on a turn of ~3 degrees
@@ -3115,9 +2974,7 @@ static void UpdateGrab(HandState& h) {
         else if (onPlane) p = LaserPlanePoint(h, w) + (h.mode == GRAB_TRACE ? XMVectorZero() : V(h.dragOffset));
         else p = rayPt;
     }
-    // Held rigidly (hand or laser): the window goes where the hand's motion carries it. Locked windows
-    // keep the angle they had when the drag began, and only follow the grabbed point (where the hand or
-    // laser took hold), so turning your hand or controller moves the window but never tilts it.
+    // Held rigidly: follows the hand. Locked windows keep their angle and only follow the grabbed point.
     auto placeRigid = [&](FXMMATRIX m, XMVECTOR grabStart) {
         XMVECTOR s, r, t;
         if (!XMMatrixDecompose(&s, &r, &t, m)) return;
@@ -3165,9 +3022,7 @@ static void UpdateGrab(HandState& h) {
         float r = std::clamp((u - kRadiusHandleInset) / kArcK, 0.0f, std::min(w.hw, w.hh));
         w.radius[k] = r;
     } else if (h.mode == GRAB_DEPTH) {
-        // The box grows evenly in front of and behind the window, by however far the handle moves towards
-        // you (or away: shallower). The handle sits on the centre line, so it's the move that counts, not
-        // where it is. Pushed back to ~1 cm: flat.
+        // The box grows evenly front and back by the handle's movement; pushed back to ~1 cm: flat.
         float z = h.winStartHd + WorldToWin(w, p).z;
         w.hd = z < 0.01f ? 0 : std::min(z, kMaxHalfDepth);
     } else if (h.mode == GRAB_SEE) {
@@ -3177,9 +3032,7 @@ static void UpdateGrab(HandState& h) {
         w.pts[h.corner] = { l.x, l.y };
         UpdateShapeBounds(w);
     } else if (h.mode == GRAB_TRACE) {
-        // The pinch point (or where the laser meets the drawing surface), flattened onto that surface.
-        // A point every ~8 mm of movement. Skipped: the laser grazing or missing the surface, and
-        // sudden jumps (tracking glitches), which would otherwise leave a stray point far away.
+        // Pinch / laser point on the drawing surface, a point every ~8 mm; grazing rays and jumps skipped.
         XMVECTOR at = V(h.pinchPt);
         bool good = true;
         if (h.laser) {
@@ -3250,10 +3103,7 @@ static void EndGrab(HandState& h, double now) {
 
 // Locate hands, run gestures and grabs, and build all cutout/UI geometry for this frame.
 // ================================================================ edit-mode guide panel
-// While edit mode is on, a solid panel floats ahead of the driver (a little above eye level so it
-// doesn't hide the wheel) with the controls, the selected window's details and the depth status.
-// The text is drawn with GDI into a CPU image a few times a second, uploaded in DrawMask, and
-// shown on a quad. The panel stays put until it drifts out of view, then glides back in front.
+// Drawn with GDI into a CPU image a few times a second and shown on a quad; follows when it drifts out of view.
 
 static std::wstring Widen(const std::string& s) {
     if (s.empty()) return {};
@@ -4077,9 +3927,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 if (src != h.jointSource)
                     Log("%s hand joints come from %s\n", hi ? "Right" : "Left", src == 2 ? "a controller" : "hand tracking");
                 h.jointSource = src;
-                // Joints made from a held controller: that's the controller, not your hand. But if
-                // that side's controller isn't in use (e.g. Steam Link labels its hand tracking
-                // this way), they're your hand.
+                // Joints made from a held controller aren't your hand, unless that controller is unused (Steam Link hands).
                 if (src == 2 && g_hand[2 + hi].rawActive) active = false;
             }
         }
@@ -4272,11 +4120,8 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 active = false;
             }
         }
-        // Virtual Desktop (and others) turn tracked hands into pretend controllers (pinch = trigger,
-        // fist = grip). When that hand's joints are tracked, use the hand and ignore its controller.
-        // SteamVR can make hand joints from held controllers, so there a tracked hand doesn't prove the
-        // controller is pretend, unless the runtime says the joints come from hand tracking
-        // (XR_EXT_hand_tracking_data_source).
+        // Pretend controllers from tracked hands (Virtual Desktop): use the hand, ignore its controller. On SteamVR only if
+        // XR_EXT_hand_tracking_data_source says the joints are real hands.
         h.rawActive = active;
         static const bool steamVR = g_runtimeName.find("SteamVR") != std::string::npos;
         bool realHand = g_hand[ci].active && (g_handSourceEnabled ? g_hand[ci].jointSource == 1 : !steamVR);
@@ -4671,9 +4516,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 }
             }
             if (!selected || w.calib) continue;
-            // Handles: discs with a symbol for what they do. Move, corner and rounding handles lie in the
-            // window's plane (their arrows point along it); the buttons above the window and the depth and
-            // keep-box handles always face you (zero axes = face the eye), so they read from any angle.
+            // Move, corner and rounding handles lie in the window's plane; buttons, depth and keep handles face you.
             XMVECTOR wq = XMLoadFloat4(&w.rot);
             XMVECTOR wr = XMVector3Rotate(XMVectorSet(1, 0, 0, 0), wq), wu = XMVector3Rotate(XMVectorSet(0, 1, 0, 0), wq);
             const XMVECTOR face = XMVectorZero();
@@ -4982,9 +4825,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                     h.j[XR_HAND_JOINT_THUMB_TIP_EXT].radius * 1000, g_handScale);
                 loggedRadii = true;
             }
-            // PICO reports 15 mm for every joint, which is far too big for fingers, so use per-joint
-            // sizes (mm) instead, times the user scale (Ctrl+Alt -/=). Tuned by eye: halfway between
-            // typical adult finger half-thickness (clipped) and a flat 18.5 mm (too big).
+            // PICO reports 15 mm for every joint: use per-joint sizes (mm, tuned by eye) times the user scale.
             static const float kJointRadiusMM[XR_HAND_JOINT_COUNT_EXT] = {
                 15.75f, 16.75f, // palm, wrist
                 15.75f, 14.75f, 14.0f, 13.5f, // thumb: metacarpal, proximal, distal, tip
@@ -5058,10 +4899,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
     UpdateGuide(space, head, dt, now);
 }
 
-// Always draw, even with no cutouts: the first pass forces the game's image fully opaque, so
-// passthrough only ever shows through our windows and hands. Without this, hiding the hands or
-// losing hand tracking (picking up controllers) would let a game's own transparent pixels through.
-// Without any way to show passthrough, only edit mode (dots, guide) is worth drawing.
+// Always draw: the first pass forces the game opaque, so passthrough only shows in our cutouts.
 static bool HasAnythingToDraw() { return CutoutsShown() || g_edit; }
 
 // ================================================================ drawing
@@ -5122,9 +4960,7 @@ static bool AnyPartialWindow() {
 // Windows drawn by psBox (else flat windows only, cut whole with psConst).
 static bool BoxPass() { return !g_boxDraws.empty() || AnyPartialWindow(); }
 
-// psBox's constants for one view (cbuffers B and W): the view's rects, fov and depth mapping, and
-// every window in this eye's view space. Returns false if the game's depth can't be used after all
-// (an empty depth range); then info.x = 0 and psBox works without it.
+// psBox constants for one view (cbuffers B and W). False if the game's depth is unusable (info.x = 0).
 static bool FillBoxCB(const DrawView& pv, XMMATRIX cam, bool haveDepth, const XMFLOAT4& col, CBBox& bb, CBWin& wb) {
     const XrRect2Di& r = pv.rect;
     const ViewDepth& vd = pv.depth;
@@ -5213,9 +5049,7 @@ static bool DepthCopyFormats(DXGI_FORMAT f, DXGI_FORMAT& typeless, DXGI_FORMAT& 
     }
 }
 
-// Copy the game's current depth image (one array slice) into our own readable texture.
-// The game renders depth together with colour, so when it releases the colour image the depth
-// image it is holding is already drawn.
+// Copy the game's depth image (one slice) into our readable texture; it's drawn when the colour image is released.
 static ID3D11ShaderResourceView* GetGameDepth(const ViewDepth& vd) {
     if (!vd.valid) return nullptr; // D3D12: the image is a wrapped resource, acquired in DrawMask
     auto it = g_swapchains.find(vd.swapchain);
@@ -5383,9 +5217,7 @@ static void DrawMaskD3D(const std::vector<DrawView>& dviews) {
     const bool keyPartial = keyed && AnyPartialWindow() && g_bsAlphaMax && g_bsDestAlpha;
     ID3D11BlendState* cutBlend = camera ? g_bsBlend : (keyed || g_visualize ? g_bsAll : g_bsAlphaOnly);
     ID3D11BlendState* winBlend = keyPartial ? g_bsAlphaMax : cutBlend; // windows (hands use cutBlend)
-    // Hands partly see-through (1.6.3). Key colour: alpha cleared, the hands gathered into it with MAX,
-    // then the key colour mixed in by it (after the windows and guide, so a hand over a partly
-    // see-through window adds to it). Alpha mode: MIN (g_bsAlphaMin).
+    // Hands partly see-through (1.6.3). Key colour: gathered in alpha with MAX, then mixed. Alpha mode: MIN.
     const bool handPartial = HandSeeOf() < 1 && !g_visualize && (keyed || !opaque) && g_bsAlphaMax && g_bsDestAlpha && g_bsAlphaMin;
     ID3D11BlendState* handBlend = !handPartial ? cutBlend : keyed ? g_bsAlphaMax : g_bsAlphaMin;
 
@@ -5430,9 +5262,7 @@ static void DrawMaskD3D(const std::vector<DrawView>& dviews) {
             if (camera && !camReady) k.camInfo.w = 0;
             g_ctx->UpdateSubresource(g_cbCam, 0, nullptr, &k, 0, 0);
         }
-        // 1. Alpha mode: force alpha = 1 everywhere (games often leave junk in alpha).
-        //    Key colour and camera modes keep the game's alpha (the layer isn't alpha blended then), except
-        //    key colour with partly see-through windows: alpha = 0, to gather the see-through amounts in.
+        // 1. Alpha mode: force alpha = 1 (games leave junk). Key colour with partly see-through windows: alpha = 0.
         if (!opaque || keyPartial) {
             XMStoreFloat4x4(&cb.mvp, XMMatrixIdentity());
             cb.col = { 0, 0, 0, keyPartial ? 0.0f : 1.0f };
@@ -5461,10 +5291,7 @@ static void DrawMaskD3D(const std::vector<DrawView>& dviews) {
                 g_ctx->PSSetShader(g_psConst, nullptr, 0);
                 g_ctx->Draw(g_flatVerts, 0);
             } else {
-                // Any box: every window's triangles go through psBox, which looks at all windows per
-                // pixel, so overlapping windows combine (the innermost box containing the game's
-                // surface decides it: normal box = passthrough, keep box = the game stays).
-                // (The game's depth only matters to boxes: partly see-through flat windows don't need it.)
+                // Any box: all windows go through psBox, which combines them per pixel (innermost box wins).
                 const bool anyBox = !g_boxDraws.empty();
                 ID3D11ShaderResourceView* depth = anyBox ? ViewDepthSRV() : nullptr;
                 int ds = depth ? 1 : 0;
@@ -5691,10 +5518,8 @@ static void CreateLayerActions(XrInstance instance, bool eyeSupported) {
     strcpy_s(aci.actionName, "pinch_pose");
     strcpy_s(aci.localizedActionName, "Pinch pose");
     nCreateAction(g_act.set, &aci, &g_act.pinchPose);
-    // The pinch bindings are only suggested later, if the game turns out to have no controls of
-    // its own (see MaybeSelfAttach). Suggesting the hand-interaction profile next to a game's
-    // controller bindings makes the runtime pick it for /user/hand/*, which cuts off the game's
-    // controller input.
+    // Pinch bindings are suggested only for games without controls (MaybeSelfAttach): next to the game's
+    // controller bindings the runtime would pick hand-interaction and cut off the game's controllers.
     Log("System pinch: used only in apps without their own controls.\n");
 }
 
@@ -5717,10 +5542,8 @@ static void SuggestPinchBindings(XrInstance instance) {
 }
 
 // ---------------------------------------------------------------- controllers
-// Per controller profile: input paths (after /user/hand/<side>/input/) for aim pose, trigger,
-// grip, B/Y-style button, thumbstick (2D) and thumbstick press. Empty = this controller has no such input.
-// Only paths that exist in each profile: one wrong path makes the runtime reject the whole
-// suggestion, and that suggestion includes the game's own bindings.
+// Input paths per profile (after /user/hand/<side>/input/); empty = none. One wrong path rejects the
+// whole suggestion, the game's own bindings included.
 struct CtlProfile {
     const char* profile;
     const char* trigger;
@@ -5893,13 +5716,9 @@ static void CreateActionSpaces(XrSession session) {
 static XrResult XRAPI_CALL Hook_xrAttachSessionActionSets(XrSession session, const XrSessionActionSetsAttachInfo* info) {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (session != g_session || g_act.attached || g_ctl.attached) return nAttachSessionActionSets(session, info);
-    // Games with their own controls only get our eye gaze (its own /user/eyes_ext path, so it
-    // can't take over the hands) and our controller actions, which were merged into the game's
-    // own controller bindings. Never the hand-interaction pinch.
+    // Games with controls get only our eye gaze and merged controller actions, never the pinch.
     g_act.pinchValue = g_act.pinchPose = XR_NULL_HANDLE;
-    // The game attaches before suggesting any controller bindings we could join (AC EVO sometimes
-    // attaches with only eye gaze): suggest ours for the controller profiles it hasn't claimed.
-    // Attaching happens once per session, so this is the last chance to get controller input.
+    // Game attached before we could join its bindings: suggest ours for unclaimed profiles (last chance).
     if (g_ctl.set && !g_ctl.merged) {
         Log("Game attached its input before any controller bindings; adding our own.\n");
         SuggestOwnCtlBindings(g_instance);
@@ -5953,9 +5772,7 @@ static XrResult XRAPI_CALL Hook_xrCreateActionSet(XrInstance instance, const XrA
     return nCreateActionSet(instance, info, set);
 }
 
-// Game never created any input actions after a few seconds: attach ours alone and sync each
-// frame. Games that do have input get our set added to their own attach call instead, so we
-// can never block a game's own attach.
+// Game made no actions after a few seconds: attach ours alone and sync each frame.
 static void MaybeSelfAttach() {
     if ((!g_act.set && !g_ctl.set) || g_act.attached || g_ctl.attached || g_appUsesActions || ++g_act.frames < 300) return;
     if (g_act.set && g_act.pinchValue) SuggestPinchBindings(g_instance);
@@ -6057,9 +5874,7 @@ static XrResult XRAPI_CALL Hook_xrCreateSession(XrInstance instance, const XrSes
     for (auto m : modes)
         if (m == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) g_alphaSupported = true;
     Log("Runtime offers ALPHA_BLEND: %s\n", g_alphaSupported ? "yes" : "no");
-    // Camera mode (SteamVR with a headset camera): the default, unless another mode was picked while
-    // a camera was there, or the runtime offers ALPHA_BLEND (e.g. SteamVR on a Steam Frame): then its
-    // own passthrough shows through alpha-0 cutouts, which beats painting the camera picture in.
+    // Camera mode is the default with a headset camera, unless another mode was picked or ALPHA_BLEND exists.
     if (CamDetect(g_runtimeName.find("SteamVR") != std::string::npos)) {
         if (g_alphaSupported) {
             if (!g_keyChosenWithCam && UseCamera()) g_keyMode = 0;
@@ -6386,9 +6201,7 @@ static XrResult XRAPI_CALL Hook_xrLocateViews(
     return r;
 }
 
-// Dev only: with ALPHA_VIEWS_DUMP set, save the alpha (passthrough mask) of one eye image as
-// mask_dump.ppm (colour image, passthrough tinted green) after ~200 frames, to check cutouts
-// without looking through the headset.
+// Dev only: ALPHA_VIEWS_DUMP saves one eye's passthrough mask as mask_dump.ppm after ~200 frames.
 #ifdef _WIN32
 static void MaybeDumpMask(XrSwapchain sc) {
     static int frames = 0;
@@ -6447,16 +6260,12 @@ static XrResult XRAPI_CALL Hook_xrReleaseSwapchainImage(XrSwapchain sc, const Xr
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = g_scSlots.find(sc);
-        // Views: the game's latest xrLocateViews. D3D12 only: if the game hasn't located views
-        // since the last submitted frame, use that frame's views instead (one frame old), because
-        // drawing after release is likely too late there.
+        // Views: the game's latest xrLocateViews (D3D12: last frame's if none since).
         bool fresh = !g_locViews.empty() && (!g_on12 || g_locTime > g_endTime);
         const std::vector<XrView>* viewsP = fresh ? &g_locViews : &g_endViews;
         XrSpace vspace = fresh ? g_locSpace : g_endSpace;
         XrTime vtime = fresh ? g_locTime : g_endTime + g_endPeriod;
-        // Windows live in the space the game submits its frames in (its world). Some engines (Unreal Engine 4)
-        // locate views in another space, e.g. relative to the head: windows kept there would follow the head.
-        // Convert those views into the submitted space.
+        // Windows live in the submitted space; views located elsewhere (UE4: head space) are converted.
         static std::vector<XrView> converted;
         if (fresh && g_endSpace != XR_NULL_HANDLE && g_locSpace != g_endSpace) {
             XrSpaceLocation base{ XR_TYPE_SPACE_LOCATION };
@@ -6682,9 +6491,7 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
     layers[projIdx] = (const XrCompositionLayerBaseHeader*)&proj;
     XrFrameEndInfo fei = *info;
     fei.layers = layers.data();
-    // Force alpha also asks for ALPHA_BLEND, for runtimes that accept it without listing it (SteamVR on
-    // some headsets). If the runtime rejects it, the same frame goes again in the game's blend mode, and
-    // force alpha keeps to that for the rest of the session.
+    // Force alpha asks for ALPHA_BLEND too; if rejected, the frame is resent in the game's mode for the session.
     static bool forcedBlendRejected = false;
     bool askAlpha = g_alphaSupported || (g_forceAlpha && !forcedBlendRejected);
     if (askAlpha) fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND;

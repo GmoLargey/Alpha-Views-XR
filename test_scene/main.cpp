@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 GmoLargey. Alpha Views XR test scene (GNU GPL version 3, see LICENSE.txt).
 //
-// Alpha passthrough test for SteamVR + PICO Connect.
-// Draws a solid spinning cube 60 cm in front of you, just below eye level. Everything else is drawn
-// with alpha = 0. If PICO Connect's "alpha" option works through SteamVR,
-// you will see your real room around the cube.
-//
-// Keys (work even when the console is not focused):
-//   1  background transparent black   (alpha 0)
-//   2  background transparent magenta (alpha 0, tells alpha vs. color-key)
-//   3  background solid blue          (alpha 1, control)
-//   4  background half transparent    (alpha 0.5)
-//   O  toggle blend mode OPAQUE / ALPHA_BLEND (if the runtime offers both)
-//   R  place the scene in front of you again (also after a recentre)
-//   D  toggle sending the depth buffer (XR_KHR_composition_layer_depth), for box windows
-//   Esc quit
-// A grey panel 1.8 m away stays still behind the cube (stands in for a dashboard).
+// Alpha passthrough test: a solid spinning cube 60 cm ahead, everything else alpha 0, and a grey panel 1.8 m away.
+// Keys: 1-4 background (clear black / clear magenta / solid blue / half), O blend mode, R recentre,
+// D send depth on / off, Esc quit.
 
 static const float kCubeY = -0.10f, kCubeZ = -0.60f;   // cube centre from the eyes (m): below, ahead
 
@@ -476,11 +464,8 @@ int main() {
             LARGE_INTEGER now;
             QueryPerformanceCounter(&now);
             float t = float(now.QuadPart - t0.QuadPart) / float(freq.QuadPart);
-            // Cube: 10 cm below eye level, 60 cm ahead: within reach, so a hand can go behind it
-            // (tests "hands behind objects"). The scene is placed in front of where the headset faces when
-            // the app gets focus, after a recentre, or on R
-            // (level, yaw only). Only once the headset is really tracked: at startup some runtimes
-            // report a not-yet-tracked pose at the space origin (often the floor) for a while.
+            // Cube 10 cm below eye level, 60 cm ahead (a hand can go behind it), placed level in front of the headset
+            // once tracked: on focus, recentre or R.
             static XMMATRIX anchor = XMMatrixIdentity();
             static float anchorY = 0, placedAt = -100;
             // (A runtime that never sets the "tracked" bit is trusted after 3 s.)
