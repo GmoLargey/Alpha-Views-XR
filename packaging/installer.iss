@@ -58,7 +58,7 @@ Source: "gestures\Controllers.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "gestures\Keyboard.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "gestures\Shapes.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "SteamVR-Settings.png"; DestDir: "{app}"; Flags: ignoreversion
-; Alpha Views XR Injector and the OpenComposite-Depth it starts with (copied per user on first use).
+; Alpha Views XR Injector and the OpenComposite-Depth it starts with (copied per user: see [Run]).
 Source: "{#Stage}\AlphaViewsXRInjector.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\OpenComposite\*"; DestDir: "{app}\OpenComposite"; Flags: ignoreversion
 
@@ -82,6 +82,12 @@ Name: "{group}\Alpha Views XR controllers"; Filename: "{app}\Controllers.png"
 Name: "{group}\Alpha Views XR keyboard shortcuts"; Filename: "{app}\Keyboard.png"
 Name: "{group}\Alpha Views XR shapes and boxes"; Filename: "{app}\Shapes.png"
 Name: "{group}\Uninstall Alpha Views XR"; Filename: "{uninstallexe}"
+
+[Run]
+; Games load OpenComposite from the user's copy (%LOCALAPPDATA%\AlphaViewsXR\OpenComposite), not {app}: bring
+; it up to this version, unless they put in their own from a zip. As the user who started setup (whose
+; %LOCALAPPDATA% it is), not the admin account setup may be running as.
+Filename: "{app}\AlphaViewsXRInjector.exe"; Parameters: "--sync"; Flags: runasoriginaluser runhidden waituntilterminated
 
 [UninstallRun]
 ; If OpenVR games use the injector's OpenComposite, give them back what they used before (it lives in

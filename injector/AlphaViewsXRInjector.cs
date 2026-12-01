@@ -11,6 +11,7 @@
 //
 // Build with build.bat (the .NET Framework compiler that comes with Windows).
 // "--uninstall" (run by the uninstaller): if games use OpenComposite, puts back what they used before.
+// "--sync" (run by the installer): updates the user's OpenComposite to the installed version, if it came from there.
 
 using System;
 using System.Collections;
@@ -198,15 +199,21 @@ class AlphaViewsXRInjector : Form
 				MessageBox.Show(this, "No OpenComposite was installed with Alpha Views XR here:\n" + bundledDir, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			return false;
 		}
+		foreach (string n in names)
+			DeleteOld(Path.Combine(ocBin, n));
 		string mine = Path.Combine(ocBin, names[0]);
 		bool fromBundle = !File.Exists(sourceFile) || File.ReadAllText(sourceFile).StartsWith("installed");
-		if (!force && File.Exists(mine) && !(fromBundle && !SameFile(mine, Path.Combine(bundledDir, names[0]))))
+		bool changed = false;
+		foreach (string n in names)
+			if (File.Exists(Path.Combine(bundledDir, n)) && !SameFile(Path.Combine(ocBin, n), Path.Combine(bundledDir, n)))
+				changed = true;
+		if (!force && File.Exists(mine) && !(fromBundle && changed))
 			return false;
 		try {
 			Directory.CreateDirectory(ocBin);
 			foreach (string n in names)
 				if (File.Exists(Path.Combine(bundledDir, n)))
-					File.Copy(Path.Combine(bundledDir, n), Path.Combine(ocBin, n), true);
+					CopyInUse(Path.Combine(bundledDir, n), Path.Combine(ocBin, n));
 			File.WriteAllText(sourceFile, "installed with Alpha Views XR");
 			return true;
 		} catch (Exception e) {
@@ -214,6 +221,34 @@ class AlphaViewsXRInjector : Form
 				MessageBox.Show(this, "Couldn't copy OpenComposite (is a game still running?):\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
 			return false;
 		}
+	}
+
+	// Copies over a DLL even while a game has it loaded: Windows lets a loaded file be renamed, so it moves aside
+	// to <name>.old (deleted next time, once nothing uses it) and the game picks up the new one when it restarts.
+	static void CopyInUse(string from, string to)
+	{
+		try {
+			File.Copy(from, to, true);
+		} catch (IOException) {
+			if (!File.Exists(to))
+				throw;
+			string old = to + ".old";
+			DeleteOld(to);
+			if (File.Exists(old))
+				old = to + "." + DateTime.Now.Ticks + ".old"; // the last .old is still in use too
+			File.Move(to, old);
+			File.Copy(from, to, true);
+		}
+	}
+
+	// Deletes <name>.old files left by CopyInUse, if nothing uses them any more.
+	static void DeleteOld(string file)
+	{
+		string dir = Path.GetDirectoryName(file);
+		if (!Directory.Exists(dir))
+			return;
+		foreach (string f in Directory.GetFiles(dir, Path.GetFileName(file) + ".*old"))
+			try { File.Delete(f); } catch { }
 	}
 
 	static bool SameFile(string a, string b)
@@ -655,6 +690,10 @@ class AlphaViewsXRInjector : Form
 			try { f.Uninstall(); } catch { }
 			return;
 		}
+		// Run by the installer: making the form already brought the user's OpenComposite up to the installed
+		// version (CopyBundled), unless they put in their own from a zip. Nothing else to do.
+		if (args.Length > 0 && args[0] == "--sync")
+			return;
 		Application.Run(f);
 	}
 }

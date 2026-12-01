@@ -541,6 +541,7 @@ struct SwapchainInfo {
     std::map<uint32_t, DepthCopy> depthCopies; // key: array slice
 #endif
     uint32_t lastAcquired = 0;
+    uint64_t acquiredInFrame = 0; // g_frameNo when lastAcquired was acquired
     bool depth = false; // a game depth swapchain (read only)
     VkSwapchainData vk;
 };
@@ -1709,10 +1710,12 @@ static void StopHotkeys() {}
 #endif
 // True once per press of Ctrl+Alt+<key>.
 static bool Pressed(HotkeyId k) { return (g_hotkeyHits.fetch_and(~(1u << k)) & (1u << k)) != 0; }
+static void SetHideGameInput(bool on); // with the input hooks
 static void SetEdit(bool on, const char* why) {
     if (g_edit == on) return;
     g_edit = on;
     Log("Edit mode %s (%s)\n", on ? "ON" : "OFF", why);
+    SetHideGameInput(on);
     if (!on) {
         for (auto& h : g_hand) {
             h.mode = GRAB_NONE;
@@ -5753,9 +5756,89 @@ static XrResult XRAPI_CALL Hook_xrAttachSessionActionSets(XrSession session, con
     return nAttachSessionActionSets(session, info);
 }
 
+// Edit mode keeps the game's buttons, triggers and thumbsticks (OpenComposite's too, for OpenVR games) from
+// reaching it: the game reads them as released. Each stays hidden after edit mode until it's let go, so the
+// press that ends edit mode doesn't reach the game either. Our own reads go straight to the runtime.
+// Poses (where the game draws the controllers) are left alone.
+static std::atomic<bool> g_hideGameInput{ false };
+static std::atomic<uint64_t> g_syncNo{ 0 }; // the game's xrSyncActions calls
+struct HiddenInput {
+    bool hiding = false;
+    bool reported = false; // last value given to the game was pressed / non-zero
+    uint64_t changedSync = 0; // the sync in which the game was told it went to released
+};
+static std::mutex g_inputMutex; // not g_mutex: games may read input on another thread mid-frame
+static std::map<std::pair<uint64_t, uint64_t>, HiddenInput> g_hiddenInput; // key: action, subaction path
+
+static void SetHideGameInput(bool on) {
+    g_hideGameInput = on;
+    static bool logged = false;
+    if (on && !logged) {
+        Log("Edit mode: the game's controller buttons, triggers and thumbsticks are held back until it ends.\n");
+        logged = true;
+    }
+}
+
+// Decides whether this read is hidden from the game; if so, the caller zeroes the state and sets changed.
+static bool HideInput(const XrActionStateGetInfo* gi, bool pressed, bool* changed) {
+    std::pair<uint64_t, uint64_t> key{ 0, (uint64_t)gi->subactionPath };
+    memcpy(&key.first, &gi->action, sizeof gi->action); // a pointer (64-bit) or uint64_t (32-bit)
+    std::lock_guard<std::mutex> lk(g_inputMutex);
+    if (!g_hideGameInput && g_hiddenInput.empty()) return false;
+    auto [it, added] = g_hiddenInput.try_emplace(key);
+    HiddenInput& h = it->second;
+    if (added) h.reported = pressed; // held as edit mode began: the game saw it pressed, so tell it it's released
+    if (g_hideGameInput) h.hiding = true;
+    else if (h.hiding && !pressed) h.hiding = false;
+    if (!h.hiding) {
+        h.reported = pressed;
+        if (!g_hideGameInput) g_hiddenInput.erase(key);
+        return false;
+    }
+    uint64_t sync = g_syncNo;
+    if (h.reported) {
+        h.changedSync = sync;
+        h.reported = false;
+    }
+    *changed = h.changedSync == sync && sync != 0;
+    return true;
+}
+
+static XrResult XRAPI_CALL Hook_xrGetActionStateBoolean(XrSession session, const XrActionStateGetInfo* gi, XrActionStateBoolean* st) {
+    XrResult r = nGetActionStateBoolean(session, gi, st);
+    bool changed;
+    if (XR_SUCCEEDED(r) && gi && st && HideInput(gi, st->isActive && st->currentState, &changed)) {
+        st->currentState = XR_FALSE;
+        st->changedSinceLastSync = changed;
+    }
+    return r;
+}
+
+static XrResult XRAPI_CALL Hook_xrGetActionStateFloat(XrSession session, const XrActionStateGetInfo* gi, XrActionStateFloat* st) {
+    XrResult r = nGetActionStateFloat(session, gi, st);
+    bool changed;
+    if (XR_SUCCEEDED(r) && gi && st && HideInput(gi, st->isActive && st->currentState != 0.0f, &changed)) {
+        st->currentState = 0.0f;
+        st->changedSinceLastSync = changed;
+    }
+    return r;
+}
+
+static XrResult XRAPI_CALL Hook_xrGetActionStateVector2f(XrSession session, const XrActionStateGetInfo* gi, XrActionStateVector2f* st) {
+    XrResult r = nGetActionStateVector2f(session, gi, st);
+    bool changed;
+    if (XR_SUCCEEDED(r) && gi && st &&
+        HideInput(gi, st->isActive && (st->currentState.x != 0.0f || st->currentState.y != 0.0f), &changed)) {
+        st->currentState = { 0.0f, 0.0f };
+        st->changedSinceLastSync = changed;
+    }
+    return r;
+}
+
 static XrResult XRAPI_CALL Hook_xrSyncActions(XrSession session, const XrActionsSyncInfo* info) {
     std::lock_guard<std::mutex> lk(g_mutex);
     g_framesSinceGameSync = 0;
+    ++g_syncNo;
     if (session != g_session || (!g_act.attached && !g_ctl.attached) || g_act.selfAttached) return nSyncActions(session, info);
     std::vector<XrActiveActionSet> sets(info->activeActionSets, info->activeActionSets + info->countActiveActionSets);
     if (g_act.attached) sets.push_back({ g_act.set, XR_NULL_PATH });
@@ -6015,10 +6098,73 @@ static std::map<XrSwapchain, std::vector<ViewSlot>> g_scSlots;
 static XrSpace g_locSpace = XR_NULL_HANDLE;
 static XrTime g_locTime = 0;
 static std::vector<XrView> g_locViews;
+// Latest views per space: OpenComposite submits the views it located in the frame's space right after
+// xrBeginFrame, then locates other spaces (view, seated) later, when the runtime's prediction has moved on.
+struct LocatedViews {
+    XrTime time = 0;
+    std::vector<XrView> views;
+};
+static std::map<XrSpace, LocatedViews> g_locBySpace;
+// The poses cutouts were drawn with at release, compared with the submitted ones in xrEndFrame.
+static std::vector<XrPosef> g_drawnPoses;
 static XrTime g_updatedFor = -1;
 static bool g_drewThisFrame = false;
+static uint64_t g_frameNo = 1; // counts the game's xrEndFrame calls
 // Last submitted frame's projection views (used by the D3D12 path, see the release hook).
 static XrTime g_endTime = 0, g_endPeriod = 0;
+
+// OpenComposite (OpenVR games) can submit views other than xrLocateViews gives: the pose the game rendered
+// with (Submit_TextureWithPose) and the FOV it was given. While an eye's image is being released it says
+// which. Not there for OpenXR games (no OpenComposite loaded): their cutouts are unchanged.
+typedef int (*PFN_OcGetSubmitView)(int eye, uint64_t* space, int64_t* time, float* pose7, float* fov4);
+static PFN_OcGetSubmitView OcGetSubmitViewFn() {
+    static PFN_OcGetSubmitView fn = nullptr;
+    static bool looked = false;
+    if (looked) return fn;
+    looked = true; // OpenComposite loads before it makes the OpenXR instance, so once is enough
+    // As the OpenVR runtime (vrclient), or put in the game's folder in place of openvr_api
+#ifdef _WIN32
+    for (const char* name : { sizeof(void*) == 8 ? "vrclient_x64.dll" : "vrclient.dll", "openvr_api.dll" })
+        if (HMODULE m = GetModuleHandleA(name))
+            if ((fn = (PFN_OcGetSubmitView)(void*)GetProcAddress(m, "OC_GetSubmitView_v1"))) break;
+#else
+    for (const char* name : { "vrclient.so", "libopenvr_api.so" })
+        if (void* m = dlopen(name, RTLD_NOW | RTLD_NOLOAD)) {
+            fn = (PFN_OcGetSubmitView)dlsym(m, "OC_GetSubmitView_v1");
+            dlclose(m);
+            if (fn) break;
+        }
+#endif
+    if (fn) Log("OpenComposite reports the views it submits: cutouts are drawn with them.\n");
+    return fn;
+}
+
+static uint64_t HandleBits(XrSpace s) {
+    uint64_t v = 0;
+    memcpy(&v, &s, sizeof s);
+    return v;
+}
+
+// Replaces pose and fov with the ones OpenComposite will submit for this view, if it says, in this space.
+static void UseSubmittedView(uint32_t viewIndex, XrSpace space, XrPosef& pose, XrFovf& fov) {
+    PFN_OcGetSubmitView fn = OcGetSubmitViewFn();
+    if (!fn) return;
+    uint64_t s = 0;
+    int64_t t = 0;
+    float p[7], f[4];
+    if (!fn((int)viewIndex, &s, &t, p, f)) return;
+    if (s != HandleBits(space)) {
+        static bool loggedSpace = false;
+        if (!loggedSpace) {
+            Log("OpenComposite submits in a different space from the views located: using the located views.\n");
+            loggedSpace = true;
+        }
+        return;
+    }
+    pose.orientation = { p[0], p[1], p[2], p[3] };
+    pose.position = { p[4], p[5], p[6] };
+    fov = { f[0], f[1], f[2], f[3] };
+}
 
 static XMVECTOR HeadFromViews(const XrView* v, uint32_t n) {
     XMVECTOR p = XMVectorZero();
@@ -6041,6 +6187,8 @@ static XrResult XRAPI_CALL Hook_xrDestroySession(XrSession session) {
             g_session = XR_NULL_HANDLE;
             g_scSlots.clear();
             g_locViews.clear();
+            g_locBySpace.clear();
+            g_drawnPoses.clear();
             g_endViews.clear();
             g_endTime = g_endPeriod = 0;
             ResetDepthStatus();
@@ -6183,7 +6331,10 @@ static XrResult XRAPI_CALL Hook_xrAcquireSwapchainImage(XrSwapchain sc, const Xr
     if (XR_SUCCEEDED(r)) {
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = g_swapchains.find(sc);
-        if (it != g_swapchains.end()) it->second.lastAcquired = *index;
+        if (it != g_swapchains.end()) {
+            it->second.lastAcquired = *index;
+            it->second.acquiredInFrame = g_frameNo;
+        }
     }
     return r;
 }
@@ -6197,6 +6348,9 @@ static XrResult XRAPI_CALL Hook_xrLocateViews(
         g_locSpace = li->space;
         g_locTime = li->displayTime;
         g_locViews.assign(views, views + *count);
+        LocatedViews& lv = g_locBySpace[li->space];
+        lv.time = li->displayTime;
+        lv.views.assign(views, views + *count);
     }
     return r;
 }
@@ -6267,7 +6421,23 @@ static XrResult XRAPI_CALL Hook_xrReleaseSwapchainImage(XrSwapchain sc, const Xr
         XrTime vtime = fresh ? g_locTime : g_endTime + g_endPeriod;
         // Windows live in the submitted space; views located elsewhere (UE4: head space) are converted.
         static std::vector<XrView> converted;
+        // Views the game located in the frame's space for this display time are the ones it submits:
+        // use them as they are rather than converting another space's (later, re-predicted) views.
+        bool sameSpace = false;
         if (fresh && g_endSpace != XR_NULL_HANDLE && g_locSpace != g_endSpace) {
+            auto ls = g_locBySpace.find(g_endSpace);
+            if (ls != g_locBySpace.end() && ls->second.time == g_locTime && !ls->second.views.empty()) {
+                viewsP = &ls->second.views;
+                vspace = g_endSpace;
+                sameSpace = true;
+                static bool loggedSame = false;
+                if (!loggedSame) {
+                    Log("Game also locates views in other spaces: using the ones located in its frame's space.\n");
+                    loggedSame = true;
+                }
+            }
+        }
+        if (fresh && !sameSpace && g_endSpace != XR_NULL_HANDLE && g_locSpace != g_endSpace) {
             XrSpaceLocation base{ XR_TYPE_SPACE_LOCATION };
             const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
             if (XR_SUCCEEDED(nLocateSpace(g_locSpace, g_endSpace, g_locTime, &base)) && (base.locationFlags & need) == need) {
@@ -6305,9 +6475,24 @@ static XrResult XRAPI_CALL Hook_xrReleaseSwapchainImage(XrSwapchain sc, const Xr
             if (HasAnythingToDraw()) {
                 static std::vector<DrawView> dv;
                 dv.clear();
+                if (g_drawnPoses.size() < views.size()) g_drawnPoses.resize(views.size(), XrPosef{ { 0, 0, 0, 0 } });
                 for (auto& s : it->second)
-                    if (s.viewIndex < views.size())
-                        dv.push_back({ sc, s.rect, s.slice, views[s.viewIndex].pose, views[s.viewIndex].fov, s.depth });
+                    if (s.viewIndex < views.size()) {
+                        XrPosef pose = views[s.viewIndex].pose;
+                        XrFovf fov = views[s.viewIndex].fov;
+                        UseSubmittedView(s.viewIndex, vspace, pose, fov);
+                        dv.push_back({ sc, s.rect, s.slice, pose, fov, s.depth });
+                        // Depth not acquired yet this frame: boxes cut with the last frame's depth, which lags the head
+                        static bool loggedOldDepth = false;
+                        auto ds = s.depth.valid ? g_swapchains.find(s.depth.swapchain) : g_swapchains.end();
+                        if (!loggedOldDepth && ds != g_swapchains.end() && ds->second.acquiredInFrame &&
+                            ds->second.acquiredInFrame != g_frameNo) {
+                            Log("Game hands over its colour image before its depth image: box windows cut with the previous "
+                                "frame's depth, so game surfaces in them lag head movement by a frame.\n");
+                            loggedOldDepth = true;
+                        }
+                        g_drawnPoses[s.viewIndex] = pose;
+                    }
                 if (!dv.empty()) {
                     DrawMask(dv);
                     g_drewThisFrame = true;
@@ -6324,6 +6509,7 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
     StartHotkeys();
     HandleD3D12Key();
     HandleForceAlphaKey();
+    if (session == g_session) ++g_frameNo;
     if (session != g_session || !Active()) {
         g_hotkeyHits.fetch_and((1u << HK_D) | (1u << HK_K)); // idle: don't keep other presses for later
         return nEndFrame(session, info);
@@ -6479,6 +6665,31 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
             Log("Drawing cutouts before image release (normal path).\n");
             loggedRelease = true;
         }
+        // The runtime places the image by the submitted poses: cutouts drawn with other poses move
+        // in the world by the difference. Report it every 900 frames.
+        static int poseFrames = 0, poseOff = 0;
+        static float maxMm = 0, maxDeg = 0;
+        bool off = false;
+        for (uint32_t i = 0; i < proj.viewCount && i < g_drawnPoses.size(); ++i) {
+            const XrPosef& d = g_drawnPoses[i];
+            if (d.orientation.x == 0 && d.orientation.y == 0 && d.orientation.z == 0 && d.orientation.w == 0) continue;
+            float mm = XMVectorGetX(XMVector3Length(V(d.position) - V(proj.views[i].pose.position))) * 1000.f;
+            // Angle of the rotation between them: atan2 stays exact for tiny angles (acos of a dot near 1 doesn't)
+            XMVECTOR r = XMQuaternionMultiply(XMQuaternionInverse(Q(d.orientation)), Q(proj.views[i].pose.orientation));
+            float deg = 2.f * atan2f(XMVectorGetX(XMVector3Length(r)), fabsf(XMVectorGetW(r))) * 57.29578f;
+            maxMm = std::max(maxMm, mm);
+            maxDeg = std::max(maxDeg, deg);
+            if (mm > 0.5f || deg > 0.02f) off = true;
+        }
+        for (auto& d : g_drawnPoses) d = XrPosef{ { 0, 0, 0, 0 } };
+        poseOff += off;
+        if (++poseFrames == 900) {
+            if (poseOff)
+                Log("Cutouts drawn with poses differing from the submitted ones on %d of 900 frames (up to %.1f mm, %.2f deg).\n",
+                    poseOff, maxMm, maxDeg);
+            poseFrames = poseOff = 0;
+            maxMm = maxDeg = 0;
+        }
     }
 
     // Alpha mode: the game image's alpha shows passthrough. Key colour mode (or a runtime with no way to
@@ -6539,7 +6750,8 @@ static XrResult XRAPI_CALL Layer_xrGetInstanceProcAddr(XrInstance instance, cons
     HOOK(xrCreateSession) HOOK(xrDestroySession) HOOK(xrCreateSwapchain) HOOK(xrDestroySwapchain)
     HOOK(xrAcquireSwapchainImage) HOOK(xrReleaseSwapchainImage) HOOK(xrLocateViews) HOOK(xrEndFrame)
     HOOK(xrDestroyInstance) HOOK(xrAttachSessionActionSets) HOOK(xrSyncActions) HOOK(xrCreateActionSet)
-    HOOK(xrSuggestInteractionProfileBindings)
+    HOOK(xrSuggestInteractionProfileBindings) HOOK(xrGetActionStateBoolean) HOOK(xrGetActionStateFloat)
+    HOOK(xrGetActionStateVector2f)
 #undef HOOK
         // clang-format on
         if (strcmp(name, "xrGetInstanceProcAddr") == 0)* fn = (PFN_xrVoidFunction)Layer_xrGetInstanceProcAddr;

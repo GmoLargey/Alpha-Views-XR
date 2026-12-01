@@ -1,10 +1,17 @@
 # Alpha Views XR (zip version): registers the layer in this folder for all users.
 # Run via Install.bat. Needs admin; asks for it if needed.
+param([switch]$Elevated)
 $ErrorActionPreference = 'Stop'
+# Games load OpenComposite from the user's copy (%LOCALAPPDATA%\AlphaViewsXR\OpenComposite): bring it up to
+# this version, unless they put in their own from a zip. Before asking for admin, so it's this user's copy.
+$injector = Join-Path $PSScriptRoot 'AlphaViewsXRInjector.exe'
+if (-not $Elevated -and (Test-Path $injector)) {
+    try { Start-Process $injector -ArgumentList '--sync' -Wait } catch { Write-Host "Couldn't update OpenComposite: $_" }
+}
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Elevated"
     exit
 }
 try {
