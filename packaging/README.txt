@@ -74,7 +74,9 @@ cube back in front of you.
 =============================================================================
 3. WINDOW HANDLES (edit mode)
 =============================================================================
-Select a window by grabbing it. Its handles then appear, each with a symbol:
+Select a window by grabbing it. Its handles then appear, each with a symbol.
+Pointing at one of its buttons (or the see-through slider) shows its name
+above it: what a tap does, or what it's set to.
 
   Blue, four-way arrow (centre)   move, tilt and rotate the window
   Orange, diagonal arrow (corner) resize. Shrink below 2 cm to delete

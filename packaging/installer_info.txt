@@ -17,8 +17,9 @@ NEW IN THIS VERSION
   button on the guide panel walks you through it. Put a flat window on the
   face of your real wheel or yoke, then slide a 7 cm box until the game's
   wheel inside it turns to passthrough. Saved for each game.
-- Pointing at a box's keep button now says what a tap does: KEEP GAME or
-  REMOVE GAME.
+- Pointing at a window's buttons shows their names: what a tap does (e.g.
+  KEEP GAME / REMOVE GAME, LOCK ANGLE), or the box faces and see-through
+  setting.
 - From 1.6.3: hands see-through slider; window see-through with a soft key
   colour (Steam Link).
 - From 1.6.1: alpha passthrough on SteamVR when it's offered (Steam Frame).

@@ -1996,13 +1996,24 @@ static void ToggleKeep(int wi) {
                                                 : "normal window (the game inside it turns into passthrough)");
     SaveWindows();
 }
-// A short label in dots (5x7 dot letters), centred on c and facing your head (1.7.0: the keep-box
-// button's "Keep game" / "Remove game"). Letters it has: A E G K M O P R V, and space.
+// A short label in dots (5x7 dot letters), centred on c and facing your head (1.7.0: names of the
+// buttons around a window, shown while pointed at). Upper case letters, digits, space and + - % : /.
 static void DotText(const char* s, XMVECTOR c, float pitch, float r, float g, float b) {
     static const struct { char ch; uint8_t rows[7]; } kFont[] = {
-        { 'A', { 14, 17, 17, 31, 17, 17, 17 } }, { 'E', { 31, 16, 16, 30, 16, 16, 31 } }, { 'G', { 14, 17, 16, 23, 17, 17, 15 } },
-        { 'K', { 17, 18, 20, 24, 20, 18, 17 } }, { 'M', { 17, 27, 21, 21, 17, 17, 17 } }, { 'O', { 14, 17, 17, 17, 17, 17, 14 } },
-        { 'P', { 30, 17, 17, 30, 16, 16, 16 } }, { 'R', { 30, 17, 17, 30, 20, 18, 17 } }, { 'V', { 17, 17, 17, 17, 17, 10, 4 } },
+        { 'A', { 14, 17, 17, 31, 17, 17, 17 } }, { 'B', { 30, 17, 17, 30, 17, 17, 30 } }, { 'C', { 14, 17, 16, 16, 16, 17, 14 } },
+        { 'D', { 30, 17, 17, 17, 17, 17, 30 } }, { 'E', { 31, 16, 16, 30, 16, 16, 31 } }, { 'F', { 31, 16, 16, 30, 16, 16, 16 } },
+        { 'G', { 14, 17, 16, 23, 17, 17, 15 } }, { 'H', { 17, 17, 17, 31, 17, 17, 17 } }, { 'I', { 14, 4, 4, 4, 4, 4, 14 } },
+        { 'J', { 7, 2, 2, 2, 2, 18, 12 } }, { 'K', { 17, 18, 20, 24, 20, 18, 17 } }, { 'L', { 16, 16, 16, 16, 16, 16, 31 } },
+        { 'M', { 17, 27, 21, 21, 17, 17, 17 } }, { 'N', { 17, 17, 25, 21, 19, 17, 17 } }, { 'O', { 14, 17, 17, 17, 17, 17, 14 } },
+        { 'P', { 30, 17, 17, 30, 16, 16, 16 } }, { 'Q', { 14, 17, 17, 17, 21, 18, 13 } }, { 'R', { 30, 17, 17, 30, 20, 18, 17 } },
+        { 'S', { 15, 16, 16, 14, 1, 1, 30 } }, { 'T', { 31, 4, 4, 4, 4, 4, 4 } }, { 'U', { 17, 17, 17, 17, 17, 17, 14 } },
+        { 'V', { 17, 17, 17, 17, 17, 10, 4 } }, { 'W', { 17, 17, 17, 21, 21, 21, 10 } }, { 'X', { 17, 17, 10, 4, 10, 17, 17 } },
+        { 'Y', { 17, 17, 10, 4, 4, 4, 4 } }, { 'Z', { 31, 1, 2, 4, 8, 16, 31 } },
+        { '0', { 14, 17, 19, 21, 25, 17, 14 } }, { '1', { 4, 12, 4, 4, 4, 4, 14 } }, { '2', { 14, 17, 1, 2, 4, 8, 31 } },
+        { '3', { 31, 2, 4, 2, 1, 17, 14 } }, { '4', { 2, 6, 10, 18, 31, 2, 2 } }, { '5', { 31, 16, 30, 1, 1, 17, 14 } },
+        { '6', { 6, 8, 16, 30, 17, 17, 14 } }, { '7', { 31, 1, 2, 4, 8, 8, 8 } }, { '8', { 14, 17, 17, 14, 17, 17, 14 } },
+        { '9', { 14, 17, 17, 15, 1, 2, 12 } }, { '%', { 24, 25, 2, 4, 8, 19, 3 } }, { '+', { 0, 4, 4, 31, 4, 4, 0 } },
+        { '-', { 0, 0, 0, 31, 0, 0, 0 } }, { ':', { 0, 12, 12, 0, 12, 12, 0 } }, { '/', { 0, 1, 2, 4, 8, 16, 0 } },
     };
     XMVECTOR n = g_head - c;
     if (XMVectorGetX(XMVector3Length(n)) < 0.01f) return;
@@ -3916,6 +3927,12 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 }
                 if (active) icon(knob, kr, ICON_SEE, 1, 0.9f, 0.2f, face, face);
                 else { float b = hover ? 0.95f : 0.8f; icon(knob, kr, ICON_SEE, b, b, b, face, face); }
+                if (hover || active) {   // its name and setting above the knob, like the buttons' names (1.7.0)
+                    char txt[32];
+                    snprintf(txt, sizeof txt, "SEE THROUGH %d%%", (int)lroundf(w.see * 100));
+                    const float fs = FarScale(knob), pitch = 0.0022f * fs;
+                    DotText(txt, knob + XMVectorSet(0, kr * fs + 0.008f * fs + pitch * 3.5f, 0, 0), pitch, 1.0f, 0.92f, 0.45f);
+                }
             }
             auto gazeOn = [&](GrabMode m, int k) {
                 return RayOn(m, wi, k);
@@ -3935,6 +3952,12 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 for (auto& h : g_hand) if (h.active && Dist(V(h.pinchPt), at) < hit) return true;
                 return false;
             };
+            // A button's name while it's pointed at (laser, eyes or a hand), above it: what a tap does,
+            // or for the faces button and slider, what it's set to (1.7.0).
+            auto label = [&](XMVECTOR at, const char* s) {
+                const float fs = FarScale(at), pitch = 0.0022f * fs;
+                DotText(s, at + XMVectorSet(0, (kButtonR * 1.25f + 0.008f) * fs + pitch * 3.5f, 0, 0), pitch, 1.0f, 0.92f, 0.45f);
+            };
             // type button (purple): shows the outline it switches to (free shape, or back to a rectangle)
             {
                 XMVECTOR at = TargetPoint(w, GRAB_TYPE, -1);
@@ -3942,6 +3965,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 float s = hover ? 1.0f : 0.8f;
                 icon(at, kButtonR * (hover ? 1.25f : 1.0f), IsShape(w) ? ICON_TO_RECT : ICON_TO_SHAPE,
                      0.5f * s, 0.25f * s, 1.0f * s, face, face);
+                if (hover) label(at, IsShape(w) ? "RECTANGLE" : "FREE SHAPE");
             }
             // keep-box button (solid box, the inverse of the depth handle): white with a green box while
             // it's a keep box, grey while off
@@ -3951,11 +3975,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 static const float gOn[3] = { 0.1f, 0.68f, 0.22f }, gOff[3] = { 0.16f, 0.55f, 0.26f };
                 float b = w.keep ? 0.95f : (hover ? 0.62f : 0.42f);
                 icon(at, kButtonR * (hover || w.keep ? 1.25f : 1.0f), ICON_KEEP, b, b, b, face, face, w.keep ? gOn : gOff);
-                if (hover) {   // pointed at (laser, eyes or a hand): what a tap does, above the button
-                    const float pitch = 0.0022f * FarScale(at);
-                    DotText(w.keep ? "REMOVE GAME" : "KEEP GAME", at + XMVectorSet(0, kButtonR * 1.25f + pitch * 3.5f + 0.008f, 0, 0) * FarScale(at),
-                            pitch, 1.0f, 0.92f, 0.45f);
-                }
+                if (hover) label(at, w.keep ? "REMOVE GAME" : "KEEP GAME");
             }
             if (w.hd > 0) {
                 // box faces button (boxes only): its colour says the face mode, each press the next
@@ -3966,6 +3986,8 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 float s = hover ? 1.15f : 0.9f;
                 icon(at, kButtonR * (hover ? 1.25f : 1.0f), ICON_FACES, std::min(1.0f, c[0] * s), std::min(1.0f, c[1] * s),
                      std::min(1.0f, c[2] * s), face, face);
+                static const char* const kFacesLabel[4] = { "FACES: WHOLE BOX", "FACES: TOP + FAR WALL", "FACES: FAR WALL + FLOOR", "FACES: ALL BUT FRONT + FLOOR" };
+                if (hover) label(at, kFacesLabel[std::clamp(w.boxMode, 0, 3)]);
             }
             if (!IsShape(w)) {
                 // circle button (teal): shows what it switches to (a circle, or back to a rectangle)
@@ -3974,6 +3996,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 float s = hover ? 1.0f : 0.82f;
                 icon(at, kButtonR * (hover ? 1.25f : 1.0f), w.ellipse ? ICON_TO_RECT : ICON_TO_CIRCLE,
                      0.05f * s, 0.62f * s, 0.7f * s, face, face);
+                if (hover) label(at, w.ellipse ? "RECTANGLE" : "CIRCLE");
             }
             {
                 // lock button: gold with a closed padlock while the angle is locked, grey and open while not
@@ -3981,6 +4004,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 bool hover = gazeOn(GRAB_LOCKBTN, -1) || handHover(at, kButtonHit);
                 if (w.lock) icon(at, kButtonR * 1.25f, ICON_LOCK, 0.98f, 0.76f, 0.12f, face, face);
                 else { float b = hover ? 0.62f : 0.42f; icon(at, kButtonR * (hover ? 1.25f : 1.0f), ICON_UNLOCK, b, b, b, face, face); }
+                if (hover) label(at, w.lock ? "UNLOCK ANGLE" : "LOCK ANGLE");
             }
             {
                 // snap button (pale blue, upright post): stand it upright / lay it level, square to the world
@@ -3989,6 +4013,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 static const float dark[3] = { 0.08f, 0.09f, 0.11f };
                 float s = hover ? 1.0f : 0.85f;
                 icon(at, kButtonR * (hover ? 1.25f : 1.0f), ICON_SNAP, 0.55f * s, 0.8f * s, 1.0f * s, face, face, dark);
+                if (hover) label(at, "SNAP UPRIGHT / LEVEL");
             }
             if (IsShape(w)) {
                 // draw button (white pencil button; red while armed)
@@ -3997,6 +4022,7 @@ static void UpdateFrame(XrSpace space, XrTime time, XMVECTOR head) {
                 bool armed = g_drawArmed == wi;
                 icon(at, kButtonR * (hover || armed ? 1.25f : 1.0f), ICON_DRAW,
                      armed ? 0.95f : 0.92f, armed ? 0.2f : 0.92f, armed ? 0.2f : 0.92f, face, face);
+                if (hover) label(at, armed ? "PINCH AND TRACE" : "DRAW NEW OUTLINE");
                 // points (orange) and edge handles (small, pale, plus: pinch to add a point)
                 for (int k = 0; k < (int)w.pts.size(); ++k) {
                     bool active = false;
