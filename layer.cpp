@@ -830,6 +830,9 @@ static float FarScale(XMVECTOR p) { return std::clamp(XMVectorGetX(XMVector3Leng
 static Actions g_act;
 static const int kMaxWindows = 32; // per game: plenty, and guards against a damaged file loading thousands
 static double g_windowsFullUntil = 0; // tried to make one too many: say so on the guide panel until then
+// An OpenComposite too old to have OC_GetSubmitView_v1 (most likely one put in a game's folder by hand):
+// its file, for the log and the guide panel. Box cut-outs lag the head with it (it writes depth too late).
+static std::string g_oldOcPath;
 static int g_selected = -1; // selected window in edit mode (sticks until another is picked)
 static int g_drawArmed = -1; // shape window whose draw button was tapped: the next pinch traces its outline
 static std::vector<XMFLOAT2> g_trace; // outline being traced (window local), while GRAB_TRACE
@@ -3252,6 +3255,7 @@ static void GuideContent(GuideData& g) {
     // Status.
     g.status.push_back({ 0, Widen("Game: " + g_appName) });
     g.status.push_back({ 0, Widen("Runtime: " + g_runtimeName + (g_viaVD ? " (Virtual Desktop)" : "")) });
+    if (!g_oldOcPath.empty()) g.status.push_back({ 1, L"OpenComposite: old version, update it (see log.txt)" });
     if (g_alphaSupported) g.status.push_back({ 0, L"Alpha channel: supported" });
     else if (g_forceAlpha) g.status.push_back({ 0, L"Alpha channel: forced on" });
     else g.status.push_back({ OpaqueCutouts() ? 0 : 1, L"Alpha channel: unsupported (missing from streamer)" });
@@ -6122,20 +6126,35 @@ static PFN_OcGetSubmitView OcGetSubmitViewFn() {
     static bool looked = false;
     if (looked) return fn;
     looked = true; // OpenComposite loads before it makes the OpenXR instance, so once is enough
-    // As the OpenVR runtime (vrclient), or put in the game's folder in place of openvr_api
+    // As the OpenVR runtime (vrclient), or put in the game's folder in place of openvr_api. OpenComposite exports both
+    // VRClientCoreFactory and VR_InitInternal2; SteamVR's vrclient only the first, Valve's openvr_api only the second.
 #ifdef _WIN32
     for (const char* name : { sizeof(void*) == 8 ? "vrclient_x64.dll" : "vrclient.dll", "openvr_api.dll" })
-        if (HMODULE m = GetModuleHandleA(name))
+        if (HMODULE m = GetModuleHandleA(name)) {
             if ((fn = (PFN_OcGetSubmitView)(void*)GetProcAddress(m, "OC_GetSubmitView_v1"))) break;
+            if (g_oldOcPath.empty() && GetProcAddress(m, "VRClientCoreFactory") && GetProcAddress(m, "VR_InitInternal2")) {
+                char path[MAX_PATH] = {};
+                GetModuleFileNameA(m, path, MAX_PATH);
+                g_oldOcPath = path[0] ? path : name;
+            }
+        }
 #else
     for (const char* name : { "vrclient.so", "libopenvr_api.so" })
         if (void* m = dlopen(name, RTLD_NOW | RTLD_NOLOAD)) {
             fn = (PFN_OcGetSubmitView)dlsym(m, "OC_GetSubmitView_v1");
+            if (!fn && g_oldOcPath.empty() && dlsym(m, "VRClientCoreFactory") && dlsym(m, "VR_InitInternal2")) g_oldOcPath = name;
             dlclose(m);
             if (fn) break;
         }
 #endif
-    if (fn) Log("OpenComposite reports the views it submits: cutouts are drawn with them.\n");
+    if (fn) {
+        g_oldOcPath.clear();
+        Log("OpenComposite reports the views it submits: cutouts are drawn with them.\n");
+    } else if (!g_oldOcPath.empty()) {
+        Log("This game runs an older OpenComposite (%s): box windows' cut-outs lag head movement with it. Update it: "
+            "Alpha Views XR Injector, \"Find game copies...\" (or copy the one in the Alpha Views XR folder over it).\n",
+            g_oldOcPath.c_str());
+    }
     return fn;
 }
 

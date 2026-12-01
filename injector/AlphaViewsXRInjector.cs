@@ -67,7 +67,7 @@ class AlphaViewsXRInjector : Form
 		FormBorderStyle = FormBorderStyle.FixedSingle;
 		MaximizeBox = false;
 		StartPosition = FormStartPosition.CenterScreen;
-		ClientSize = new Size(560, 600);
+		ClientSize = new Size(560, 640);
 		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
 		Label about = new Label {
@@ -136,9 +136,13 @@ class AlphaViewsXRInjector : Form
 		Button bundled = new Button { Text = "Back to the installed version" };
 		bundled.SetBounds(284, 560, 260, 32);
 		bundled.Click += delegate { if (CopyBundled(true)) MessageBox.Show(this, "OpenComposite is back to the version installed with Alpha Views XR.", Text); Refresh2(); };
+		Button gameCopies = new Button { Text = "Find game copies..." };
+		gameCopies.SetBounds(16, 598, 260, 32);
+		gameCopies.Click += delegate { using (GameCopiesForm f = new GameCopiesForm(bundledDir)) f.ShowDialog(this); };
+		tips.SetToolTip(gameCopies, "OpenComposite put in a game's own folder (as openvr_api.dll) by hand: find those copies and update them");
 
 		Controls.AddRange(new Control[] { about, statusLabel, detailLabel, ocButton, defaultButton, steamButton, lockBox, xrTitle, xrBox, xrSet, xrAdd,
-			openxrLabel, ocTitle, ocLabel, update, releases, settings, log, folder, bundled });
+			openxrLabel, ocTitle, ocLabel, update, releases, settings, log, folder, bundled, gameCopies });
 
 		Directory.CreateDirectory(dataDir);
 		// Remember the OpenXR runtime you started with, as "your default".
@@ -225,7 +229,7 @@ class AlphaViewsXRInjector : Form
 
 	// Copies over a DLL even while a game has it loaded: Windows lets a loaded file be renamed, so it moves aside
 	// to <name>.old (deleted next time, once nothing uses it) and the game picks up the new one when it restarts.
-	static void CopyInUse(string from, string to)
+	internal static void CopyInUse(string from, string to)
 	{
 		try {
 			File.Copy(from, to, true);
@@ -251,14 +255,14 @@ class AlphaViewsXRInjector : Form
 			try { File.Delete(f); } catch { }
 	}
 
-	static bool SameFile(string a, string b)
+	internal static bool SameFile(string a, string b)
 	{
 		FileInfo fa = new FileInfo(a), fb = new FileInfo(b);
 		return fa.Exists && fb.Exists && fa.Length == fb.Length && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
 	}
 
 	// 64 or 32 for a Windows DLL (its PE header's machine), 0 if it isn't one.
-	static int DllBits(byte[] d)
+	internal static int DllBits(byte[] d)
 	{
 		if (d.Length < 0x40 || d[0] != 'M' || d[1] != 'Z')
 			return 0;
@@ -344,7 +348,7 @@ class AlphaViewsXRInjector : Form
 		}
 	}
 
-	static string SteamDir()
+	internal static string SteamDir()
 	{
 		string steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
 		return Path.GetFullPath(steam ?? @"C:\Program Files (x86)\Steam");
@@ -695,5 +699,240 @@ class AlphaViewsXRInjector : Form
 		if (args.Length > 0 && args[0] == "--sync")
 			return;
 		Application.Run(f);
+	}
+}
+
+// "Find game copies...": OpenComposite put in a game's own folder by hand, as openvr_api.dll (the OpenVR runtime
+// setting doesn't reach those games). Finds them in the Steam libraries, or one you pick, and updates them from the
+// version installed with Alpha Views XR, keeping the old file as openvr_api.dll.bak. Valve's own openvr_api.dll is
+// never listed: OpenComposite exports VRClientCoreFactory and VR_InitInternal2, Valve's only the second.
+class GameCopiesForm : Form
+{
+	readonly string bundledDir;
+	readonly ListView list = new ListView();
+	readonly Label info = new Label();
+	readonly Button updateButton = new Button();
+	readonly Button addButton = new Button();
+	int valveCopies;
+
+	public GameCopiesForm(string bundledDir)
+	{
+		this.bundledDir = bundledDir;
+		Text = "OpenComposite in game folders";
+		Font = new Font("Segoe UI", 10f);
+		MinimizeBox = false;
+		StartPosition = FormStartPosition.CenterParent;
+		ClientSize = new Size(760, 420);
+
+		Label about = new Label {
+			Text = "Games with OpenComposite copied into their own folder (as openvr_api.dll) don't use the injector's. "
+				+ "Ticked: older than the one installed with Alpha Views XR. The old file is kept as openvr_api.dll.bak.",
+			Dock = DockStyle.Top, Height = 48, Padding = new Padding(8, 6, 8, 0)
+		};
+		list.View = View.Details;
+		list.CheckBoxes = true;
+		list.FullRowSelect = true;
+		list.Columns.Add("File", 470);
+		list.Columns.Add("Version", 260);
+		list.Dock = DockStyle.Fill;
+
+		Panel bottom = new Panel { Dock = DockStyle.Bottom, Height = 84 };
+		info.SetBounds(10, 4, 740, 24);
+		info.ForeColor = Color.DimGray;
+		updateButton.Text = "Update ticked";
+		updateButton.SetBounds(10, 38, 180, 36);
+		updateButton.Click += delegate { UpdateTicked(); };
+		addButton.Text = "Add a file...";
+		addButton.SetBounds(198, 38, 180, 36);
+		addButton.Click += delegate { AddFile(); };
+		Button close = new Button { Text = "Close", DialogResult = DialogResult.Cancel };
+		close.SetBounds(570, 38, 180, 36);
+		close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+		bottom.Controls.AddRange(new Control[] { info, updateButton, addButton, close });
+		CancelButton = close;
+
+		Controls.Add(list);
+		Controls.Add(bottom);
+		Controls.Add(about);
+		Shown += delegate { Search(); };
+	}
+
+	string Bundled(int bits)
+	{
+		return Path.Combine(bundledDir, bits == 64 ? "vrclient_x64.dll" : "vrclient.dll");
+	}
+
+	// Searches the Steam libraries' games on another thread; the list fills in as copies turn up.
+	void Search()
+	{
+		info.Text = "Searching the Steam libraries...";
+		updateButton.Enabled = addButton.Enabled = false;
+		Cursor = Cursors.AppStarting;
+		System.Threading.Thread t = new System.Threading.Thread(delegate () {
+			try {
+				foreach (string lib in SteamLibraries())
+					foreach (string file in FindFiles(Path.Combine(lib, "steamapps", "common"), "openvr_api.dll", 6)) {
+						string f = file;
+						BeginInvoke((MethodInvoker)delegate { AddEntry(f, false); });
+					}
+				BeginInvoke((MethodInvoker)delegate {
+					Cursor = Cursors.Default;
+					updateButton.Enabled = addButton.Enabled = true;
+					ShowSummary();
+				});
+			} catch { } // closed while searching
+		});
+		t.IsBackground = true;
+		t.Start();
+	}
+
+	void ShowSummary()
+	{
+		int ticked = list.Items.Cast<ListViewItem>().Count(i => i.Checked);
+		info.Text = (list.Items.Count == 0 ? "No game folder has its own OpenComposite." : list.Items.Count + " found, " + ticked + " ticked to update.")
+			+ (valveCopies > 0 ? "  (" + valveCopies + " with Valve's own openvr_api.dll: left alone.)" : "");
+	}
+
+	// Lists a found or picked file if it's OpenComposite. Returns why not (for "Add a file..."), null if listed.
+	string AddEntry(string file, bool picked)
+	{
+		foreach (ListViewItem i in list.Items)
+			if (string.Equals((string)i.Tag, file, StringComparison.OrdinalIgnoreCase))
+				return null;
+		byte[] d;
+		try { d = File.ReadAllBytes(file); } catch (Exception e) { return e.Message; }
+		HashSet<string> ex = DllExports(d);
+		if (!ex.Contains("VRClientCoreFactory") || !ex.Contains("VR_InitInternal2")) {
+			if (!picked) valveCopies++;
+			return "That's Valve's openvr_api.dll, not OpenComposite.";
+		}
+		int bits = AlphaViewsXRInjector.DllBits(d);
+		string status;
+		bool tick = false;
+		if (!File.Exists(Bundled(bits)))
+			status = "no " + bits + "-bit OpenComposite installed to update it with";
+		else if (AlphaViewsXRInjector.SameFile(file, Bundled(bits)))
+			status = "up to date";
+		else if (ex.Contains("OC_GetSubmitView_v1"))
+			status = "a different new build (" + bits + "-bit)";
+		else {
+			status = "old (" + bits + "-bit): box cut-outs lag the head";
+			tick = true;
+		}
+		list.Items.Add(new ListViewItem(new[] { file, status }) { Tag = file, Checked = tick });
+		return null;
+	}
+
+	void AddFile()
+	{
+		OpenFileDialog dlg = new OpenFileDialog { Title = "Pick a game's openvr_api.dll", Filter = "openvr_api.dll|openvr_api.dll|DLL files (*.dll)|*.dll" };
+		if (dlg.ShowDialog(this) != DialogResult.OK)
+			return;
+		string why = AddEntry(dlg.FileName, true);
+		if (why != null)
+			MessageBox.Show(this, why, Text);
+		ShowSummary();
+	}
+
+	void UpdateTicked()
+	{
+		int done = 0;
+		List<string> failed = new List<string>();
+		foreach (ListViewItem i in list.Items.Cast<ListViewItem>().Where(i => i.Checked).ToList()) {
+			string file = (string)i.Tag;
+			try {
+				string src = Bundled(AlphaViewsXRInjector.DllBits(File.ReadAllBytes(file)));
+				if (!File.Exists(src))
+					throw new FileNotFoundException("no OpenComposite of the same bitness was installed with Alpha Views XR");
+				// The first update keeps the game's file as .bak (renaming works even while the game runs);
+				// later ones replace it in place, or move a running one aside to .old (deleted next time).
+				string bak = file + ".bak";
+				if (!File.Exists(bak)) {
+					File.Move(file, bak);
+					File.Copy(src, file);
+				} else
+					AlphaViewsXRInjector.CopyInUse(src, file);
+				done++;
+			} catch (Exception e) {
+				failed.Add(file + ": " + e.Message);
+			}
+			list.Items.Remove(i);
+			AddEntry(file, true);
+		}
+		ShowSummary();
+		MessageBox.Show(this, done + " updated." + (failed.Count > 0 ? "\n\nCouldn't update:\n" + string.Join("\n", failed) : "")
+			+ (done > 0 ? "\n\nA game that's running picks it up when it restarts." : ""), Text);
+	}
+
+	static List<string> SteamLibraries()
+	{
+		List<string> libs = new List<string>();
+		string steam = AlphaViewsXRInjector.SteamDir();
+		libs.Add(steam);
+		try {
+			string vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
+			if (File.Exists(vdf))
+				foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+					libs.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
+		} catch { }
+		return libs.Where(Directory.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+	}
+
+	// Files with this name under root, at most depth folders down. A folder that can't be read is skipped.
+	static IEnumerable<string> FindFiles(string root, string name, int depth)
+	{
+		if (!Directory.Exists(root))
+			yield break;
+		Stack<KeyValuePair<string, int>> todo = new Stack<KeyValuePair<string, int>>();
+		todo.Push(new KeyValuePair<string, int>(root, 0));
+		while (todo.Count > 0) {
+			KeyValuePair<string, int> d = todo.Pop();
+			string[] files = new string[0], dirs = new string[0];
+			try {
+				files = Directory.GetFiles(d.Key, name);
+				if (d.Value < depth)
+					dirs = Directory.GetDirectories(d.Key);
+			} catch { }
+			foreach (string f in files)
+				yield return f;
+			foreach (string s in dirs)
+				todo.Push(new KeyValuePair<string, int>(s, d.Value + 1));
+		}
+	}
+
+	// Names a Windows DLL exports (from its PE export table), empty if it isn't one.
+	static HashSet<string> DllExports(byte[] d)
+	{
+		HashSet<string> names = new HashSet<string>();
+		try {
+			int pe = BitConverter.ToInt32(d, 0x3C);
+			if (d[pe] != 'P' || d[pe + 1] != 'E')
+				return names;
+			int coff = pe + 4, sections = BitConverter.ToUInt16(d, coff + 2), optSize = BitConverter.ToUInt16(d, coff + 16), opt = coff + 20;
+			bool pe64 = BitConverter.ToUInt16(d, opt) == 0x20b;
+			uint exportRva = BitConverter.ToUInt32(d, opt + (pe64 ? 112 : 96));
+			if (exportRva == 0)
+				return names;
+			int table = opt + optSize;
+			Func<uint, int> offset = rva => {
+				for (int s = 0; s < sections; s++) {
+					int h = table + s * 40;
+					uint va = BitConverter.ToUInt32(d, h + 12), size = Math.Max(BitConverter.ToUInt32(d, h + 8), BitConverter.ToUInt32(d, h + 16));
+					if (rva >= va && rva < va + size)
+						return (int)(rva - va + BitConverter.ToUInt32(d, h + 20));
+				}
+				return -1;
+			};
+			int e = offset(exportRva);
+			uint count = BitConverter.ToUInt32(d, e + 24);
+			int namePtrs = offset(BitConverter.ToUInt32(d, e + 32));
+			for (int i = 0; i < count && i < 100000; i++) {
+				int s = offset(BitConverter.ToUInt32(d, namePtrs + 4 * i)), end = s;
+				while (end < d.Length && d[end] != 0)
+					end++;
+				names.Add(Encoding.ASCII.GetString(d, s, end - s));
+			}
+		} catch { }
+		return names;
 	}
 }
