@@ -927,6 +927,8 @@ static XMFLOAT3 g_calibReal{}, g_calibAxisO{}; // step 1 result: the real wheel'
 static double g_calibHoldStart = 0;
 static bool g_calibHoldDone = false;
 static float DepthScale() { return g_calibrating ? 1.0f : g_depthScale; }
+// The Calibrate depth button only shows once the game reports its depth (or while calibrating).
+static bool CalibOffered() { return g_calibrating || g_gameDepth == 1; }
 static int g_depthRead = -1;         // box shader got the game's depth: -1 not tried, 0 no, 1 yes
 // Start depth detection over (new session: games like UEVR restart their session several times).
 static void ResetDepthStatus() {
@@ -1811,7 +1813,7 @@ static bool OnGuide(float x, float y) { return fabsf(x) <= kGuideHalfW && fabsf(
 // or GRAB_GUIDE (the rest of the panel). A little margin around each button.
 static GrabMode GuideButtonAt(float x, float y, int* idx) {
     float px = (x / kGuideHalfW + 1) * 0.5f * kGuideW, py = (1 - y / kGuideHalfH) * 0.5f * kGuideH;
-    if (py > kCalibBtn.top - 8 && py < kCalibBtn.bottom + 8 && px > kCalibBtn.left - 8 && px < kCalibBtn.right + 8) return GRAB_CALIB;
+    if (CalibOffered() && py > kCalibBtn.top - 8 && py < kCalibBtn.bottom + 8 && px > kCalibBtn.left - 8 && px < kCalibBtn.right + 8) return GRAB_CALIB;
     if (g_calibrating) return GRAB_GUIDE;   // depth calibration: its button is the only one
     if (py < kMoveAllBtn.top - 12 || py > kMoveAllBtn.bottom + 16) return GRAB_GUIDE;
     if (px > kMoveAllBtn.left - 20 && px < kMoveAllBtn.right + 14) return GRAB_ALL;
@@ -2783,7 +2785,7 @@ static void GuideContent(GuideData& g) {
     if (!anyBox) g.depth.push_back({ 2, L"Box windows: none yet" });
     else if (g_depthRead == 1) g.depth.push_back({ 0, L"Box windows: using game depth" });
     else g.depth.push_back({ 1, L"Box windows: solid blocks (no depth)" });
-    if (g_depthScale != 1.0f) {
+    if (g_depthScale != 1.0f && CalibOffered()) {
         g.depth.push_back({ 0, Fmt(L"Depth scale: x%.2f (calibrated, hold the button to reset)", g_depthScale) });
     }
 
@@ -3141,8 +3143,8 @@ static void RenderGuide() {
              { 60, kCalibBtn.top - 70, kGuideW - 60, kCalibBtn.top - 16 }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     }
     // Calibrate depth button (1.7.0). Idle: tap starts calibrating, hold resets the game to x1.
-    // Calibrating: tap goes to the next step / saves, hold cancels.
-    {
+    // Calibrating: tap goes to the next step / saves, hold cancels. Only once the game reports depth.
+    if (CalibOffered()) {
         RECT b = kCalibBtn;
         const bool held = g_calibBtnState == 2, hover = g_calibBtnState == 1;
         const float holdT = held ? (float)std::min(1.0, (Now() - g_calibHoldStart) / kPresetHoldSave) : 0;
