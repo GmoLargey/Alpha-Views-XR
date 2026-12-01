@@ -80,7 +80,8 @@ $zipDir = Join-Path $dist "AlphaViewsXR-$ver"
 New-Item -ItemType Directory -Force $zipDir | Out-Null
 Copy-Item "$stage\*" $zipDir -Recurse
 Copy-Item "$root\packaging\Install.bat", "$root\packaging\Uninstall.bat", "$root\packaging\install.ps1", "$root\packaging\uninstall.ps1" $zipDir
-Copy-Item "$root\packaging\gestures\Gestures.png", "$root\packaging\gestures\Controllers.png", "$root\packaging\gestures\Keyboard.png", "$root\packaging\gestures\Shapes.png", "$root\packaging\SteamVR-Settings.png" $zipDir
+New-Item -ItemType Directory -Force "$zipDir\Gesture guide" | Out-Null
+Copy-Item "$root\packaging\gestures\Gestures.png", "$root\packaging\gestures\Controllers.png", "$root\packaging\gestures\Keyboard.png", "$root\packaging\gestures\Shapes.png", "$root\packaging\SteamVR-Settings.png" "$zipDir\Gesture guide"
 Compress-Archive -Path $zipDir -DestinationPath (Join-Path $dist "AlphaViewsXR-$ver.zip")
 Remove-Item $zipDir -Recurse -Force
 

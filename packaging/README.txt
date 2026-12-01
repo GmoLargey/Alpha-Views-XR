@@ -11,8 +11,8 @@ your headset's passthrough:
     you see your real wheel while the dials behind stay. (Boxes need the
     game's depth; without it a box is a plain cube of passthrough.)
 
-Pictures in this folder (also in the Start menu): Gestures.png,
-Controllers.png, Keyboard.png, Shapes.png.
+Pictures of the controls: the Gesture guide folder (Gestures.png,
+Controllers.png, Keyboard.png, Shapes.png).
 
 
 =============================================================================
@@ -25,7 +25,7 @@ mods block other layers (e.g. Dead Space VR).
 
 Check:
   1. The OpenXR runtime is your streamer's (SteamVR Settings > OpenXR, see
-     SteamVR-Settings.png).
+     Gesture guide\SteamVR-Settings.png).
   2. Same page, Manage OpenXR API Layers: Alpha Views XR is On.
   3. Passthrough, one of:
      a) ALPHA: turn on your streamer's alpha option (e.g. PICO Connect).

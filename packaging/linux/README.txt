@@ -8,7 +8,7 @@ headset's passthrough: around your HANDS and in WINDOWS or depth BOXES you
 place around your wheel, shifter or button box.
 
 Full guide: the Windows README (https://github.com/GmoLargey/Alpha-Views-XR);
-it applies here too. The pictures in this folder and the guide panel in the
+it applies here too. The Gesture guide folder and the guide panel in the
 headset show the controls.
 
 

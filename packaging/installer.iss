@@ -53,11 +53,12 @@ Source: "{#Stage}\AlphaViewsXRTest.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\README.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "gestures\Gestures.png"; DestDir: "{app}"; Flags: ignoreversion
-Source: "gestures\Controllers.png"; DestDir: "{app}"; Flags: ignoreversion
-Source: "gestures\Keyboard.png"; DestDir: "{app}"; Flags: ignoreversion
-Source: "gestures\Shapes.png"; DestDir: "{app}"; Flags: ignoreversion
-Source: "SteamVR-Settings.png"; DestDir: "{app}"; Flags: ignoreversion
+; Pictures of the controls (and of where to check the OpenXR runtime), together in one folder.
+Source: "gestures\Gestures.png"; DestDir: "{app}\Gesture guide"; Flags: ignoreversion
+Source: "gestures\Controllers.png"; DestDir: "{app}\Gesture guide"; Flags: ignoreversion
+Source: "gestures\Keyboard.png"; DestDir: "{app}\Gesture guide"; Flags: ignoreversion
+Source: "gestures\Shapes.png"; DestDir: "{app}\Gesture guide"; Flags: ignoreversion
+Source: "SteamVR-Settings.png"; DestDir: "{app}\Gesture guide"; Flags: ignoreversion
 ; Alpha Views XR Injector and the OpenComposite-Depth it starts with (copied per user: see [Run]).
 Source: "{#Stage}\AlphaViewsXRInjector.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\OpenComposite\*"; DestDir: "{app}\OpenComposite"; Flags: ignoreversion
@@ -74,14 +75,22 @@ Root: HKLM32; Subkey: "SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit"; ValueType:
 Name: "{group}\Alpha Views XR Injector"; Filename: "{app}\AlphaViewsXRInjector.exe"; Comment: "OpenVR (SteamVR) games: load OpenComposite-Depth so Alpha Views XR works in them"; Tasks: injectorstart
 Name: "{autodesktop}\Alpha Views XR Injector"; Filename: "{app}\AlphaViewsXRInjector.exe"; Comment: "OpenVR (SteamVR) games: load OpenComposite-Depth so Alpha Views XR works in them"; Tasks: injectordesktop
 Name: "{group}\Alpha Views XR test scene"; Filename: "{app}\AlphaViewsXRTest.exe"
-Name: "{group}\Alpha Views XR README"; Filename: "{app}\README.txt"
-Name: "{group}\Alpha Views XR licence"; Filename: "{app}\LICENSE.txt"
 Name: "{group}\Support Alpha Views XR (Ko-fi)"; Filename: "https://ko-fi.com/virtuallyreal"
-Name: "{group}\Alpha Views XR gestures"; Filename: "{app}\Gestures.png"
-Name: "{group}\Alpha Views XR controllers"; Filename: "{app}\Controllers.png"
-Name: "{group}\Alpha Views XR keyboard shortcuts"; Filename: "{app}\Keyboard.png"
-Name: "{group}\Alpha Views XR shapes and boxes"; Filename: "{app}\Shapes.png"
 Name: "{group}\Uninstall Alpha Views XR"; Filename: "{uninstallexe}"
+
+[InstallDelete]
+; Before 1.8.0: the pictures sat beside the layer, with Start menu shortcuts to them, the README and the licence.
+Type: files; Name: "{app}\Gestures.png"
+Type: files; Name: "{app}\Controllers.png"
+Type: files; Name: "{app}\Keyboard.png"
+Type: files; Name: "{app}\Shapes.png"
+Type: files; Name: "{app}\SteamVR-Settings.png"
+Type: files; Name: "{group}\Alpha Views XR README.lnk"
+Type: files; Name: "{group}\Alpha Views XR licence.lnk"
+Type: files; Name: "{group}\Alpha Views XR gestures.lnk"
+Type: files; Name: "{group}\Alpha Views XR controllers.lnk"
+Type: files; Name: "{group}\Alpha Views XR keyboard shortcuts.lnk"
+Type: files; Name: "{group}\Alpha Views XR shapes and boxes.lnk"
 
 [Run]
 ; Games load OpenComposite from the user's copy (%LOCALAPPDATA%\AlphaViewsXR\OpenComposite), not {app}: bring
@@ -237,7 +246,7 @@ begin
     'colour-key passthrough and pick the same colour in Alpha Views XR (Ctrl+Alt+C).' + #13#10#13#10 +
     '4. OpenVR (SteamVR) games only: open Alpha Views XR Injector, click Use OpenComposite. ' +
     'Not needed for OpenXR games.' + #13#10#13#10 +
-    'Pictures of all the controls: install folder and Start menu. Full guide: README.txt.' + #13#10#13#10 +
+    'Pictures of all the controls: Gesture guide folder in the install folder. Full guide: README.txt.' + #13#10#13#10 +
     'Alpha Views XR by GmoLargey - https://github.com/GmoLargey/Alpha-Views-XR' + #13#10 +
     'If you want to support me: https://ko-fi.com/virtuallyreal';
 

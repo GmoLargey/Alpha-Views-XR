@@ -18,11 +18,11 @@ NEW IN THIS VERSION
 
 BEFORE YOU START
 - Windows 10/11 (64-bit), a headset with passthrough streaming PC VR.
-- Select your streamer's OpenXR runtime (see SteamVR-Settings.png).
+- Select your streamer's OpenXR runtime (Gesture guide\SteamVR-Settings.png).
 - Turn on your streamer's alpha option, or use its colour key and pick the
   same colour here (Ctrl+Alt+C).
 - Games: OpenXR with Direct3D 11 or Vulkan. OpenVR games: use the Injector.
 
 AFTER INSTALLING
-Try the test scene (Start menu). The pictures in the install folder show the
+Try the test scene (Start menu). The Gesture guide folder shows the
 controls; README.txt has the full guide. A zip version is also available.

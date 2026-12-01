@@ -25,8 +25,9 @@ cp "$so" "$root/linux/XR_APILAYER_GMO_alpha_views_xr.json" "$root/packaging/linu
 # OpenVR library (camera mode with SteamVR), copied beside the layer by the build.
 cp "$build/libopenvr_api.so" "$out/"
 cp "$root/packaging/LICENSE.txt" "$root/packaging/THIRD_PARTY_NOTICES.txt" "$out/"
+mkdir -p "$out/Gesture guide"
 for p in Gestures Controllers Shapes; do
-    [ -f "$root/packaging/gestures/$p.png" ] && cp "$root/packaging/gestures/$p.png" "$out/"
+    [ -f "$root/packaging/gestures/$p.png" ] && cp "$root/packaging/gestures/$p.png" "$out/Gesture guide/"
 done
 sed "s/@VERSION@/$version/g" "$root/packaging/linux/README.txt" > "$out/README.txt"
 # Plain permissions (a Windows drive under WSL makes everything 777).
