@@ -1,4 +1,4 @@
-ALPHA VIEWS XR  v1.8.0  by GmoLargey
+ALPHA VIEWS XR  v1.8.1  by GmoLargey
 https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software (GNU GPL version 3).
@@ -6,6 +6,9 @@ See your real hands, wheel and flight controls inside PC VR games, through
 your headset's passthrough.
 
 NEW IN THIS VERSION
+- 1.8.1: alpha mode fix: cutouts no longer show black instead of passthrough
+  on runtimes that mishandle unpremultiplied alpha (frames now premultiplied).
+  Control pictures in a Gesture guide folder; shorter Start menu.
 - 1.8.0: hand laser (no eye tracking) for far windows and the guide panel;
   steadier hand aim dot. Lock list: position, angles, size, depth, shape.
   Depth calibration step 3 (centre the box on the rim). OpenVR games: windows

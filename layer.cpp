@@ -1027,6 +1027,8 @@ static ID3D11BlendState* g_bsDestAlpha = nullptr;
 // Alpha mode, hands partly see-through (1.6.3): alpha = min(alpha, 1 - see), so a hand never shows less
 // room than a window behind it, and overlapping hand spheres don't add up.
 static ID3D11BlendState* g_bsAlphaMin = nullptr;
+// Alpha mode, last pass: colour = colour * alpha (premultiplied), so cutouts are (0,0,0,0) whatever the game drew.
+static ID3D11BlendState* g_bsPremul = nullptr;
 static ID3D11RasterizerState* g_rs = nullptr;
 static ID3D11DepthStencilState* g_dss = nullptr;
 // Camera mode: cbuffer K and the camera picture.
@@ -1097,6 +1099,7 @@ static void ReleaseD3D() {
     SafeRelease(g_bsAlphaMax);
     SafeRelease(g_bsDestAlpha);
     SafeRelease(g_bsAlphaMin);
+    SafeRelease(g_bsPremul);
     SafeRelease(g_instVB);
     SafeRelease(g_sphereIB);
     SafeRelease(g_sphereVB);
@@ -1640,6 +1643,14 @@ static bool InitD3D(ID3D11Device* device) {
         t.BlendOpAlpha = D3D11_BLEND_OP_MIN;
         t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALPHA;
         g_dev->CreateBlendState(&bb, &g_bsAlphaMin);
+        t.SrcBlend = D3D11_BLEND_ZERO;
+        t.DestBlend = D3D11_BLEND_DEST_ALPHA;
+        t.BlendOp = D3D11_BLEND_OP_ADD;
+        t.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        t.DestBlendAlpha = D3D11_BLEND_ONE;
+        t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+        g_dev->CreateBlendState(&bb, &g_bsPremul);
     }
 
     D3D11_RASTERIZER_DESC rsd{};
@@ -5707,6 +5718,19 @@ static void DrawMaskD3D(const std::vector<DrawView>& dviews) {
                 g_ctx->DrawIndexedInstanced(g_sphereIndexCount, uiCount, 0, 0, maskCount);
             }
         }
+
+        // 5. Alpha mode: premultiply (colour *= alpha), so cutouts are (0,0,0,0) and the layer is sent
+        //    premultiplied, the default every runtime handles (see Hook_xrEndFrame).
+        if (!opaque && g_bsPremul) {
+            CB cp = cb;
+            XMStoreFloat4x4(&cp.mvp, XMMatrixIdentity());
+            cp.col = { 0, 0, 0, 0 };
+            g_ctx->UpdateSubresource(g_cb, 0, nullptr, &cp, 0, 0);
+            g_ctx->OMSetBlendState(g_bsPremul, nullptr, 0xffffffff);
+            g_ctx->VSSetShader(g_vsFull, nullptr, 0);
+            g_ctx->PSSetShader(g_psConst, nullptr, 0);
+            g_ctx->Draw(3, 0);
+        }
     }
 
     if (g_on12) {
@@ -6992,7 +7016,10 @@ static XrResult XRAPI_CALL Hook_xrEndFrame(XrSession session, const XrFrameEndIn
     // show alpha) leaves the game's layer flags and blend mode alone: the colour itself is the signal.
     bool alphaOut = !OpaqueCutouts() && (g_alphaSupported || g_forceAlpha);
     if (!alphaOut) return nEndFrame(session, info);
-    proj.layerFlags |= XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+    // The image was premultiplied when the cutouts were drawn (colour *= alpha, cutouts (0,0,0,0)), so it's
+    // sent premultiplied: runtimes that mishandle UNPREMULTIPLIED_ALPHA showed cutouts black.
+    proj.layerFlags |= XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    proj.layerFlags &= ~XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
     static std::vector<const XrCompositionLayerBaseHeader*> layers;
     layers.assign(info->layers, info->layers + info->layerCount);
     layers[projIdx] = (const XrCompositionLayerBaseHeader*)&proj;

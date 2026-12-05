@@ -51,7 +51,7 @@ struct VkFns {
 
 // Programs (vertex + pixel shader, vertex input) and blend modes, as in DrawMaskD3D.
 enum VkProg { VP_FULL, VP_MESH_CONST, VP_MESH_BOX, VP_PANEL, VP_SPHERE, VP_SPHERE_D, VP_ICON, VP_COUNT };
-enum VkBlend { VB_ALPHA_ONLY, VB_ALL, VB_BLEND, VB_ALPHA_MAX, VB_DEST_ALPHA, VB_ALPHA_MIN };
+enum VkBlend { VB_ALPHA_ONLY, VB_ALL, VB_BLEND, VB_ALPHA_MAX, VB_DEST_ALPHA, VB_ALPHA_MIN, VB_PREMUL };
 enum VkShader {
     VS_FULL,
     VS_MESH,
@@ -611,6 +611,16 @@ static VkPipeline VkPipe(VkFormat fmt, uint32_t samples, VkProg prog, VkBlend bl
         ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         ba.alphaBlendOp = VK_BLEND_OP_MIN;
     }
+    if (blend == VB_PREMUL) {  // alpha mode, last: colour = colour * alpha, alpha kept (as g_bsPremul)
+        ba.blendEnable = VK_TRUE;
+        ba.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        ba.dstColorBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
+        ba.colorBlendOp = VK_BLEND_OP_ADD;
+        ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        ba.alphaBlendOp = VK_BLEND_OP_ADD;
+        ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    }
     if (blend == VB_DEST_ALPHA) {  // then the key colour mixed in by that alpha, alpha = 1 (as g_bsDestAlpha)
         ba.blendEnable = VK_TRUE;
         ba.srcColorBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
@@ -1135,6 +1145,14 @@ static void DrawMaskVk(const std::vector<DrawView>& dviews) {
                     f.vkCmdBindVertexBuffers(s.cmd, 0, 2, ivbs, ivos);
                     f.vkCmdDraw(s.cmd, 6, uiCount, 0, maskCount);
                 }
+            }
+            // 5. Alpha mode: premultiply (colour *= alpha), so cutouts are (0,0,0,0) and the layer is sent
+            //    premultiplied, the default every runtime handles (see Hook_xrEndFrame).
+            if (!opaque) {
+                CB cp = cb;
+                XMStoreFloat4x4(&cp.mvp, XMMatrixIdentity());
+                cp.col = { 0, 0, 0, 0 };
+                if (use(VP_FULL, VB_PREMUL, pushUbo(&cp, sizeof cp))) f.vkCmdDraw(s.cmd, 3, 1, 0, 0);
             }
             f.vkCmdEndRenderPass(s.cmd);
         }

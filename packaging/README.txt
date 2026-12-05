@@ -1,4 +1,4 @@
-ALPHA VIEWS XR  v1.8.0
+ALPHA VIEWS XR  v1.8.1
 by GmoLargey  -  https://github.com/GmoLargey/Alpha-Views-XR
 If you want to support me: https://ko-fi.com/virtuallyreal
 Free, open-source software under the GNU GPL version 3 (see LICENCE at the end).
@@ -186,7 +186,8 @@ Latency Reduction" for depth.
 Check log.txt (see FILES).
   - No log: the game isn't OpenXR, or the layer is off (section 1).
   - Cutouts black or hidden: no alpha reaching the headset. Turn on alpha or
-    use a colour key.
+    use a colour key. (Before 1.8.1 some runtimes showed cutouts black even
+    with alpha on: update.)
   - Handles don't light up when looked at: eye tracking off. Touch works.
   - No hand tracking: turn it on for PC games in your streamer.
   - Distorted view: restart the game after the streamer connects.
@@ -218,7 +219,7 @@ Log: %LOCALAPPDATA%\OpenComposite\logs\opencomposite.log
 =============================================================================
 INSTALL, FILES, UNINSTALL
 =============================================================================
-Install: AlphaViewsXR-Setup-1.8.0.exe, or extract the zip and run Install.bat.
+Install: AlphaViewsXR-Setup-1.8.1.exe, or extract the zip and run Install.bat.
 
 Files in %LOCALAPPDATA%\AlphaViewsXR:
   log.txt                   the last game's log (send it with problems)
