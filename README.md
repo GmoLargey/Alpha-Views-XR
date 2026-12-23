@@ -2,6 +2,8 @@
 
 **See your real hands, steering wheel and flight controls inside PC VR games.**
 
+**[▶ Demo video](https://github.com/GmoLargey/Alpha-Views-XR/raw/main/docs/video/AlphaViewsXR-demo.mp4)** (50 seconds, 36 MB download, 3D simulation)
+
 Alpha Views XR is an OpenXR API layer that cuts see-through sections into PC VR games, so your
 headset's passthrough camera shows your real room there. It works with the runtime's alpha
 channel where supported, with green / blue / pink colour-key passthrough (e.g. Virtual
